@@ -1,8 +1,7 @@
 # model-cutover - AI Agent Guide
 
-> **本工程的第一手资料是简化方案 `../model rollout.md` 与 `../docs/简化方案-实施记录.md`。**
-> 架构、状态语义、配置项以它们为准。旧的 `docs/model-cutover-详细设计.md` 描述的是上一版实现
-> （十二阶段 + 裸 Pod 编排），已被本次重构取代，只能当历史参考。
+先读 `README.md`：架构、状态语义、配置项都在那里。设计口径与代码不一致时，以代码注释和
+`internal/controller/decide.go` 的实际分支为准；仓库外的 `docs/` 是过程记录，不随仓库发布。
 
 ## 当前架构（改代码前先看这段）
 
@@ -69,7 +68,12 @@
 没有自定义 readiness gate。模板必须提供 `startupProbe` 与 `readinessProbe`，
 webhook 会拒绝缺少它们的 CR。控制器只保证「切流前那次验收」，之后的替换 Pod 仅凭原生 readiness 接流。
 
-## 本工程的三个环境约束
+### 指标是旁路
+`internal/controller/metrics.go` 只有四条指标，注册在 controller-runtime 的全局 registry 上，
+打点失败不影响业务。默认 `--metrics-bind-address=0`，即不对外暴露；要开就同时配 `:8443`、
+`--metrics-secure`、证书和 `metrics-reader` 授权，认证由 apiserver 的 TokenReview 完成。
+
+## 本工程的四个环境约束
 
 ### 1. Windows 上没有 make
 Makefile 依赖 bash 的 `SHELL` 和 `ln -sf`。Windows 下用：
@@ -92,7 +96,7 @@ controller-runtime v0.25.0 的 `pkg/internal/testing/process` 里 `signalProcess
 本仓库的 `bin/controller-gen-v0.22.0` 是 Linux 可执行文件，生成命令要在 WSL 里跑：
 
 ```bash
-cd /mnt/d/ai-infra/model-cutover/skeleton
+cd <仓库根目录>
 ./bin/controller-gen-v0.22.0 object:headerFile=hack/boilerplate.go.txt,year=2026 paths=./...
 ./bin/controller-gen-v0.22.0 rbac:roleName=manager-role crd webhook paths=./... \
   output:crd:artifacts:config=config/crd/bases output:rbac:artifacts:config=config/rbac
@@ -115,7 +119,8 @@ cd /mnt/d/ai-infra/model-cutover/skeleton
 不要移动 `cmd/`、`api/`、`internal/`、`config/` 的位置，kubebuilder 与生成命令都依赖它们。
 
 ### E2E 需要在专用集群跑
-本仓库不包含集群级 e2e；真实 GPU 行为按简化方案 9.4 在专用集群验证，不要拿生产集群做破坏性测试。
+本仓库不包含集群级 e2e，也没有 e2e 代码目录。真实 GPU、真实推理引擎和准入链路要在专用集群验证，
+不要拿生产集群做破坏性测试；本地复跑用的清单和假模型不进仓库。
 
 ## After Making Changes
 
@@ -132,7 +137,7 @@ pwsh -File .\hack\ps1\test.ps1    # WSL 里跑全部测试（含 envtest）
 测试构成：
 
 - `internal/controller/decide_test.go`：表驱动覆盖决策全部分支（离线、纯函数）；
-- `internal/identity`、`internal/traffic`、`internal/workload`、`internal/accept`、`internal/webhook`：各自的单元测试；
+- `internal/identity`、`internal/traffic`、`internal/workload`、`internal/accept`、`internal/webhook/v1alpha1`：各自的单元测试；
 - `internal/controller/controller_envtest_test.go`：envtest 冒烟（受理 → 创建 Service/Deployment → 归属阻断）。
 
 ## 日志风格

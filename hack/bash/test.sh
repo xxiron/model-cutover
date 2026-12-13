@@ -67,6 +67,6 @@ else
   echo "=== KUBEBUILDER_ASSETS=${KUBEBUILDER_ASSETS}"
 fi
 
-PKGS=$(go list ./... | grep -v '/test/e2e')
+PKGS=$(go list ./...)
 # shellcheck disable=SC2086
 exec go test -race ${PKGS} -count=1
