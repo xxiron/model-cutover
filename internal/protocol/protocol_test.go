@@ -259,7 +259,7 @@ func TestCompletionClassifiesFailures(t *testing.T) {
 	}
 }
 
-// 协议层的职责边界（简化方案 6.4）：只有本包可以出现 OpenAI 协议的字面量。
+// 协议层的职责边界：只有本包可以出现 OpenAI 协议的字面量。
 //
 // 这条断言是「适配层没被绕过」的机械化检查：accept / controller 里再出现
 // /v1/chat/completions 或 choices 解析，就说明有人又写了一份协议实现，

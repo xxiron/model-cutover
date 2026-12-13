@@ -65,7 +65,7 @@ func blockedStatusForApplyError(snapshot Snapshot, err error) v1alpha1.ModelCuto
 	return status
 }
 
-// finishWithResidue 按收尾豁免结束操作（简化方案 6.6）。
+// finishWithResidue 按收尾豁免结束操作。
 //
 // 仅当目标 Deployment 已经零副本且没有 Pod、只差删除动作本身时使用：
 // 把有界残留摘要记进 lastAttempt，清除 operation，允许受理下一个目标，
@@ -114,7 +114,7 @@ func blockedReasonOf(operation *v1alpha1.OperationRecord, err error) string {
 	}
 }
 
-// setConditions 生成四条展示条件（简化方案 9.5）。
+// setConditions 生成四条展示条件。
 func setConditions(status *v1alpha1.ModelCutoverStatus, snapshot Snapshot) {
 	available := snapshot.ServiceRelease != "" &&
 		snapshot.Endpoints.TargetEndpoints > 0 &&

@@ -29,7 +29,7 @@ import (
 	"github.com/xxiron/model-cutover/internal/workload"
 )
 
-// Applier 执行 Decision 产出的单个资源动作（简化方案 3.2 的 Apply）。
+// Applier 执行 Decision 产出的单个资源动作（三步循环中的 Apply）。
 //
 // 它只做三件事：校验前置条件、执行幂等操作、把执行中得到的事实补回 status。
 // 任何跨对象的顺序问题都交给下一轮 Observe 重新判断。

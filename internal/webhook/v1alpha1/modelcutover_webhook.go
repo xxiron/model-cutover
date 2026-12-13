@@ -17,7 +17,7 @@ limitations under the License.
 // Package v1alpha1 提供 ModelCutover 的准入校验。
 //
 // 只做「明确错误」的校验：字段格式、模板与稳定入口的契约、共享 GPU 的显式风险许可。
-// 不做调度仿真，也不替代 webhook 之外的运行时校验（简化方案 7.1）。
+// 不做调度仿真，也不替代 webhook 之外的运行时校验。
 package v1alpha1
 
 import (
@@ -152,7 +152,7 @@ func validateGPU(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
 		return fmt.Errorf("spec.gpu.mode=%q 只能是 Exclusive、MIG 或 Shared", spec.GPU.Mode)
 	}
 
-	// 普通 time-slicing 没有显存隔离，必须显式接受风险后才能使用（简化方案 7.2）。
+	// 普通 time-slicing 没有显存隔离，必须显式接受风险后才能使用。
 	if mode == modelcutoverv1alpha1.GPUModeShared && !spec.GPU.AllowSharedRisk {
 		return fmt.Errorf("spec.gpu.mode=Shared 需要同时设置 gpu.allowSharedRisk=true：" +
 			"共享模式的显存、算力与故障隔离都不保证，Surge 也不保证候选启动不影响旧版")
@@ -199,7 +199,7 @@ func validateTemplate(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
 	if servingContainer == nil {
 		return fmt.Errorf("spec.template 里找不到声明了 %q 端口的容器", modelcutoverv1alpha1.ServingPortName)
 	}
-	// 原生探针是删除自定义 readiness gate 之后唯一的接流依据（简化方案 6.4）。
+	// 原生探针是切流后替换实例唯一的接流依据。
 	if servingContainer.StartupProbe == nil {
 		return fmt.Errorf("容器 %q 缺少 startupProbe：模型加载可能很慢，需要它保护启动阶段",
 			servingContainer.Name)

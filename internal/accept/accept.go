@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package accept 实现真实生成验收（简化方案 6.4）。
+// Package accept 实现真实生成验收。
 //
 // 只有一个判据：正确模型返回实际的非空生成内容。角色事件、空响应、HTTP 200 与
 // Pod Running 都不算通过。验收直连候选 Pod，不经过 Service，也不涉及性能门栏。
@@ -212,7 +212,7 @@ func (v *HTTPVerifier) token(ctx context.Context, namespace, secretName string) 
 	return v.Tokens.Token(ctx, namespace, secretName)
 }
 
-// client 返回受控 HTTP client，禁用代理与重定向（简化方案 8）。
+// client 返回受控 HTTP client，禁用代理与重定向。
 func (v *HTTPVerifier) client(timeout time.Duration) *http.Client {
 	if v.NewClient != nil {
 		return v.NewClient(timeout)

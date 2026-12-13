@@ -19,6 +19,20 @@
 
 每轮调谐做三件事。Observe 读 CR、Deployment、Pod、Service、EndpointSlice，直连候选完成验收；Decide 是纯函数，按现场和三组记录决定下一步，最多产出一个资源动作；Apply 执行动作，并把切流时刻这类事实写回 status。跨对象没有事务，所以一轮只做一个有依赖的动作，中间失败就下一轮重新判断。
 
+```mermaid
+flowchart LR
+    Client["客户端 / Ingress"] --> Svc["稳定 Service<br/>(命名端口 http)"]
+    Svc --> DepA["Release A Deployment"]
+    Svc -. "验收通过后切 selector" .-> DepB["Release B Deployment"]
+
+    subgraph Controller["ModelCutover 控制器（不在请求链路上）"]
+        Observe["Observe<br/>读现场 + 直连 PodIP 生成验收"] --> Decide["Decide（纯函数）<br/>最多产出 1 个动作"] --> Apply["Apply + StatusStore<br/>幂等动作 + 乐观锁 MergePatch"]
+    end
+
+    Observe -. "POST /v1/chat/completions" .-> DepB
+    Apply -. "改 selector / 扩缩删" .-> Svc
+```
+
 | 更新方式 | 过程 | 代价 |
 | --- | --- | --- |
 | `Surge`（默认） | 保留完整旧版，创建同规模候选，全部验收后切流，确认端点再提交、清理 | 要容得下新旧两套完整规模 |
@@ -184,6 +198,14 @@ phase 有四个值：Updating 表示发布进行中；Recovering 表示正在按
 | InvalidConfiguration | 模板缺 `http` 端口或探针、端口与 `runtime.port` 不一致，或 Service 端口被改过 |
 
 指标只有四条：`modelcutover_rollout_duration_seconds`、`modelcutover_recovery_duration_seconds`、`modelcutover_operation_results_total{result}`、`modelcutover_status_writes_total{result}`。控制面端点恢复不等于所有客户端恢复，可用性结论要客户端侧测。
+
+## 验证与文档
+
+- **测试**：离线决策与各子包单元测试（含 `StatusStore` 乐观锁 409 重试、协议字面量边界与准入校验）+ `envtest` 冒烟，CI 覆盖 `lint` 与 `go test -race ./...`。
+- **文档**：
+  - [docs/design.md](docs/design.md)：设计白皮书、五个核心模型、关键取舍及与 Deployment / 渐进式交付工具的对比；
+  - [docs/verification.md](docs/verification.md)：本地 K8s 集群端到端实跑记录（开启 Validating Webhook、HTTPS 鉴权 Prometheus 抓取、9 项全场景与真实集群排障记录）；
+  - [docs/capacity-and-cost.md](docs/capacity-and-cost.md)：单卡 vLLM 容量与成本换算参考（用于规划副本数与扩容水位）。
 
 删除：
 

@@ -16,12 +16,12 @@ limitations under the License.
 
 package v1alpha1
 
-// 本文件的取值集合是**闭集**，与《model rollout》简化方案一致，不许自造：
-//   Phase / Reason / Condition  -> 3.2 展示层与 9.5 可观测性
-//   Label / Annotation          -> 4.1 对象与归属、4.3 四类标识
-//   Default*                    -> 4.4 最小配置（CRD schema 默认值的唯一来源）
+// 本文件的取值集合是闭集，定义见 docs/design.md，不许在业务代码里自造：
+//   Phase / Reason / Condition  -> 展示层与可观测性
+//   Label / Annotation          -> 对象归属与四类标识
+//   Default*                    -> 最小配置默认值（CRD schema default 的唯一来源）
 
-// Phase 是展示用阶段，只由展示函数生成，不用来驱动业务分支（简化方案 3.2）。
+// Phase 是展示用阶段，只由展示函数生成，不用来驱动业务分支。
 type Phase string
 
 const (
@@ -35,7 +35,7 @@ const (
 	PhaseBlocked Phase = "Blocked"
 )
 
-// UpdateStrategy 是本次更新方式（简化方案 6.2、6.3）。
+// UpdateStrategy 是本次更新方式。
 type UpdateStrategy string
 
 const (
@@ -45,7 +45,7 @@ const (
 	UpdateStrategyScaleInFirst UpdateStrategy = "ScaleInFirst"
 )
 
-// GPUMode 是 GPU 资源模式（简化方案 7.2）。实际请求量仍放在模板里。
+// GPUMode 是 GPU 资源模式。实际请求量仍放在模板里。
 type GPUMode string
 
 const (
@@ -57,7 +57,7 @@ const (
 	GPUModeShared GPUMode = "Shared"
 )
 
-// OperationResult 是一次操作的最终结果（简化方案 6.5）。只有这三种。
+// OperationResult 是一次操作的最终结果，只有这三种取值。
 type OperationResult string
 
 const (
@@ -69,7 +69,7 @@ const (
 	ResultFailed OperationResult = "Failed"
 )
 
-// Reason 是阶段原因与 Event reason 的闭集（简化方案 9.5）。
+// Reason 是阶段原因与 Event reason 的闭集。
 const (
 	ReasonFirstDeploy          = "FirstDeploy"
 	ReasonAccepted             = "Accepted"
@@ -100,7 +100,7 @@ const (
 	ReasonInvalidConfiguration = "InvalidConfiguration"
 )
 
-// Condition 类型见简化方案 9.5：分别展示入口可用性、发布结果、恢复受阻和残留资源。
+// Condition 类型闭集，分别展示入口可用性、发布结果、恢复受阻和残留资源。
 const (
 	// ConditionAvailable 表示稳定入口当前有可接流的端点。
 	ConditionAvailable = "Available"
@@ -112,7 +112,7 @@ const (
 	ConditionCleanupBlocked = "CleanupBlocked"
 )
 
-// 标签与注解（简化方案 4.1、4.3）。revision 短哈希只用于展示，
+// 标签与注解常量。revision 短哈希只用于展示，
 // 相等性判断一律比完整 digest 或 release。
 const (
 	LabelName     = "model-cutover/name"
@@ -123,12 +123,12 @@ const (
 	AnnotationTemplateHash   = "model-cutover/template-hash"
 	AnnotationOperationID    = "model-cutover/operation-id"
 	// AnnotationRuntimeConfig 与 AnnotationGPUConfig 是规范化模板元数据：
-	// runtime、认证引用、GPU 模式与后端都进模板哈希，因此改它们会产生新的 release（简化方案 4.3）。
+	// runtime、认证引用、GPU 模式与后端都进模板哈希，因此改它们会产生新的 release。
 	AnnotationRuntimeConfig = "model-cutover/runtime-config"
 	AnnotationGPUConfig     = "model-cutover/gpu-config"
 )
 
-// ServingPortName 是模板与 Service 共用的命名端口（简化方案 4.4、8）。
+// ServingPortName 是模板与 Service 共用的命名端口。
 //
 // Service 的 targetPort 固定写这个名称而不是数字：各版本运行端口可以不同，
 // 稳定地址不随端口变化，命名端口是唯一能把两者解耦的写法。
@@ -148,20 +148,20 @@ func ReleaseSelector(crName, release string) map[string]string {
 // ResourceNvidiaGPU 是整卡与 MIG 使用的扩展资源名。
 const ResourceNvidiaGPU = "nvidia.com/gpu"
 
-// 协议取值（简化方案 4.4）。运行时只支持 OpenAI 兼容。
+// 协议取值。运行时只支持 OpenAI 兼容。
 const (
 	ProtocolOpenAI = "openai"
 	// AuthTokenKey 是 authSecretRef 指向的 Secret 里承载 token 的键。
 	AuthTokenKey = "token"
 )
 
-// 推理路径只允许这两个，webhook 与探测共用（简化方案 4.4）。
+// 推理路径只允许这两个，webhook 与验收共用。
 const (
 	InferencePathChatCompletions = "/v1/chat/completions"
 	InferencePathCompletions     = "/v1/completions"
 )
 
-// 默认值（简化方案 4.4）。CRD schema 的 default 指向这些常量。
+// 默认值常量。CRD schema 的 default 指向这些常量。
 const (
 	DefaultReplicas           int32 = 1
 	DefaultServicePort        int32 = 8000

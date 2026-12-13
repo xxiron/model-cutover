@@ -28,12 +28,14 @@ import (
 	"github.com/xxiron/model-cutover/api/v1alpha1"
 )
 
-// StatusStore 是 CR status 的唯一写入口（简化方案 3.2）。
+// StatusStore 是 CR status 的唯一写入口。
 //
 // 决策产出的是一份完整的目标 status，由本类统一落盘：
-//   - 用 merge patch 只发送有变化的字段，不做整对象覆盖；
-//   - 409 冲突时以最新对象重读重算，不靠比较时间戳仲裁；
-//   - 它不判断发布策略，策略全部在 Decide 里。
+//   - 用带乐观锁的 merge patch（MergeFromWithOptimisticLock）只发送差异字段，
+//     同时携带 resourceVersion 防止静默覆盖并发写入；
+//   - 409 冲突时经直读 apiserver 的 Reader 重读最新对象并按指数退避重试，
+//     不靠比较时间戳仲裁；
+//   - 与 MaxConcurrentReconciles=1 配合串行化本实例写入，策略判断全部留在 Decide 里。
 type StatusStore struct {
 	Client client.Client
 
@@ -83,7 +85,11 @@ func (s *StatusStore) Apply(
 
 		base := current.DeepCopy()
 		current.Status = desired
-		if err := s.Client.Status().Patch(ctx, current, client.MergeFrom(base)); err != nil {
+		if err := s.Client.Status().Patch(
+			ctx,
+			current,
+			client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}),
+		); err != nil {
 			if errors.IsConflict(err) {
 				lastErr = err
 				continue

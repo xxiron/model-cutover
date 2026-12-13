@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package traffic 管理稳定 Service（简化方案 4.1、5.3、8）。
+// Package traffic 管理稳定 Service。
 //
 // 只有一件事：让「客户端访问的地址」不随模型版本变化。因此 Service 的名字、ClusterIP 与
 // 对外端口在首次创建后固定，只有 selector 的 release 值在切流时改写。

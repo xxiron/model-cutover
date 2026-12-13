@@ -25,7 +25,7 @@ import (
 	"github.com/xxiron/model-cutover/internal/workload"
 )
 
-// acceptanceEvidence 是一条验收证据（简化方案 5.1、6.4）。
+// acceptanceEvidence 是一条验收证据。
 //
 // 它只活在内存里：控制器重启后重新验收，不为几条短请求建设持久化进度库。
 // 结论绑定 Pod UID、容器 ID 与重启次数，任意一项变化即作废旧结论。

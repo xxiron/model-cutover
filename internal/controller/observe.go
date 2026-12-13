@@ -40,7 +40,7 @@ import (
 	"github.com/xxiron/model-cutover/internal/workload"
 )
 
-// Problem 是观测到的、必须阻断危险动作的现场问题（简化方案 5.2 第 2 步）。
+// Problem 是观测到的、必须阻断危险动作的现场问题。
 type Problem struct {
 	// Reason 是展示原因，取自 api/v1alpha1 的闭集。
 	Reason string

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package workload 管理「每个 release 一个 Deployment」的受管约定（简化方案 3.3、4.1）。
+// Package workload 管理「每个 release 一个 Deployment」的受管约定。
 //
 // 控制器决定版本切换与各 release 的副本数，Deployment 管理同版本副本，
 // kubelet 管理原生探针与容器重启。控制器不再直接创建或删除 Pod。
@@ -266,7 +266,7 @@ func (m *Manager) ownedByDeployment(
 // Build 构造一个 release Deployment。
 //
 // selector 在一个 release 内固定：权重、镜像、参数或 runtime 改变时会创建新的 release，
-// 因此不需要原地改模板（简化方案 3.3）。
+// 因此不需要原地改模板。
 func Build(request Request) *appsv1.Deployment {
 	replicas := request.Replicas
 	progressDeadline := deploymentProgressDeadlineSeconds

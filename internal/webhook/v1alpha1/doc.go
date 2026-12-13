@@ -17,10 +17,10 @@ limitations under the License.
 // Package v1alpha1 是 ModelCutover 的准入 webhook。
 //
 // 只有 validating，没有 mutating：模板清洗（移除派生标签、注入受管元数据）由控制器在
-// 计算身份时完成，结果可重复，不需要落盘改写用户的 spec（简化方案 4.3）。
+// 计算身份时完成，结果可重复，不需要落盘改写用户的 spec。
 //
 // rules 只拦主资源的 create/update，排除 status 子资源：failurePolicy 是 Fail 时，
 // 拦住 status 会让控制器自己的写状态请求被拒，发布会全部冻结。
 //
-// 默认值不在 webhook 里填，全部写在 CRD schema（简化方案 4.4）。
+// 默认值不在 webhook 里填，全部写在 CRD schema。
 package v1alpha1

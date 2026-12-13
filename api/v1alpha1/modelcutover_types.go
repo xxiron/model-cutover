@@ -23,7 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// ModelCutoverSpec 对应用户声明的期望状态（简化方案 4.4）。
+// ModelCutoverSpec 对应用户声明的期望状态。
 //
 // 字段分两类：
 //   - 影响部署内容的（revision、template、runtime、gpu）：变化即进入发布路径；
@@ -75,12 +75,12 @@ type ModelCutoverSpec struct {
 	TimeBudget TimeBudget `json:"timeBudget,omitzero"`
 
 	// RetryToken 是重试标识：只改它不会改变内容指纹，但会授权同一内容再尝试一次。
-	// 同一失败内容只在该标识变化后才重新受理（简化方案 5.4）。
+	// 同一失败内容只在该标识变化后才重新受理。
 	// +optional
 	RetryToken string `json:"retryToken,omitempty"`
 }
 
-// GPUSpec 是 GPU 模式与后端声明（简化方案 7.1、7.2）。
+// GPUSpec 是 GPU 模式与后端声明。
 type GPUSpec struct {
 	// Mode 是资源模式：Exclusive（整卡）、MIG（外部配置的分区）、Shared（外部共享后端）。
 	// +kubebuilder:validation:Enum=Exclusive;MIG;Shared
@@ -94,7 +94,7 @@ type GPUSpec struct {
 	Backend string `json:"backend,omitempty"`
 
 	// AllowSharedRisk 表示显式接受共卡风险：仅对没有显存隔离的共享模式有意义，
-	// 不等价于许可主动缩旧（简化方案 7.2）。
+	// 不等价于许可主动缩旧。
 	// +optional
 	AllowSharedRisk bool `json:"allowSharedRisk,omitempty"`
 }
@@ -107,7 +107,7 @@ func (g GPUSpec) ModeOrDefault() GPUMode {
 	return g.Mode
 }
 
-// TimeBudget 是三种独立预算（简化方案 4.4、9.1）。传播等待包含在发布预算内。
+// TimeBudget 是三种独立预算。传播等待包含在发布预算内。
 type TimeBudget struct {
 	// RolloutSeconds 是发布总期限，包含调度、启动、验收和切流。
 	// +kubebuilder:default=1800
@@ -186,7 +186,7 @@ func (s ModelCutoverSpec) ServicePortOrDefault() int32 {
 	return DefaultServicePort
 }
 
-// ModelCutoverStatus 是控制器上报的观测状态（简化方案 5.1、9.5）。
+// ModelCutoverStatus 是控制器上报的观测状态。
 //
 // 唯一写入口是 StatusStore；三组记录之外不保存执行阶段。
 type ModelCutoverStatus struct {

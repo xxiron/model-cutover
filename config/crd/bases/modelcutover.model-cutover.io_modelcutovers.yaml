@@ -60,7 +60,7 @@ spec:
                   allowSharedRisk:
                     description: |-
                       AllowSharedRisk 表示显式接受共卡风险：仅对没有显存隔离的共享模式有意义，
-                      不等价于许可主动缩旧（简化方案 7.2）。
+                      不等价于许可主动缩旧。
                     type: boolean
                   backend:
                     description: |-
@@ -85,7 +85,7 @@ spec:
               retryToken:
                 description: |-
                   RetryToken 是重试标识：只改它不会改变内容指纹，但会授权同一内容再尝试一次。
-                  同一失败内容只在该标识变化后才重新受理（简化方案 5.4）。
+                  同一失败内容只在该标识变化后才重新受理。
                 type: string
               revision:
                 description: Revision 是权重/模型的不可变内容摘要（digest），必填，不接受可漂移的 tag。
@@ -96,12 +96,12 @@ spec:
                   authSecretRef:
                     description: |-
                       AuthSecretRef 是同一 namespace 下版本化 immutable Secret 的名字。
-                      只保存引用与对象身份，不保存 token 明文或摘要（简化方案 4.2）。
+                      只保存引用与对象身份，不保存 token 明文或摘要。
                     type: string
                   model:
                     description: |-
                       Model 是请求体的 model 字段。留空时从 GET /v1/models 唯一发现，
-                      发现多个即视为配置错误（简化方案 4.2）。
+                      发现多个即视为配置错误。
                     type: string
                   path:
                     default: /v1/chat/completions
@@ -261,7 +261,7 @@ spec:
                   residue:
                     description: |-
                       Residue 是有界残留摘要：清理受阻或资源释放未知时记在这里，
-                      而不是继续保留 operation 阻止后续发布（简化方案 6.6）。
+                      而不是继续保留 operation 阻止后续发布。
                     type: string
                   result:
                     description: Result 是本次尝试的结果。
@@ -380,7 +380,7 @@ spec:
                         format: date-time
                         type: string
                       stopCandidate:
-                        description: StopCandidate 表示为恢复需要停止候选（简化方案 6.5 的冷重建分支）。
+                        description: StopCandidate 表示为恢复需要停止候选（ScaleInFirst 授权下的冷重建分支）。
                         type: boolean
                       switchedBackAt:
                         description: SwitchedBackAt 是入口切回基线的时刻，传播延迟从它起算。

@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package controller 实现 ModelCutover 的调谐循环（简化方案 3.2）。
+// Package controller 实现 ModelCutover 的调谐循环。
 //
 // 每轮固定三步，对应三个函数，不建立额外的框架：
 //

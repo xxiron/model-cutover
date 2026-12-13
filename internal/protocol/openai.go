@@ -84,7 +84,7 @@ type completionRequest struct {
 	Stream      bool    `json:"stream"`
 }
 
-// BuildBody 按 OpenAI 兼容协议构造请求体（简化方案 6.4）：
+// BuildBody 按 OpenAI 兼容协议构造请求体：
 // chat 路径用 messages，completions 路径用 prompt；一律 stream=false。
 //
 // stream=false 是有意的：vLLM 在生成完成前不回收响应头，所以「首字节到达」
@@ -123,7 +123,7 @@ type response struct {
 	} `json:"usage"`
 }
 
-// HasToken 判「200 且有 token」（简化方案 6.4）。
+// HasToken 判「200 且有 token」。
 // chat 看 message.content，completions 看 text；两者都空时再看 usage.completion_tokens，
 // 免得只把 token 数记在 usage 里的实现被误判成空响应。
 func HasToken(path string, body []byte) bool {

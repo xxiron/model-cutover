@@ -21,7 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-// 本文件是简化方案 5.1 的三组持久化记录：stable、operation、lastAttempt。
+// 本文件定义三组持久化记录：stable、operation、lastAttempt。
 //
 // 三组记录只保存「现场无法推导的事实」：
 //   - 谁是目前稳定的版本，以及它当时的完整配置；
@@ -31,7 +31,7 @@ import (
 // 不保存「创建中、预热中、缩容中」这类执行阶段：它们都能从 Deployment、Pod、
 // Service 的现场推导出来，写进 status 只会多一份会过期的副本。
 
-// TargetRecord 冻结一次操作的目标身份（简化方案 4.3、5.4）。
+// TargetRecord 冻结一次操作的目标身份。
 //
 // 发布期间修改 spec 不改变已经冻结的目标，所以目标必须是完整快照，不能只存 release。
 type TargetRecord struct {
@@ -63,7 +63,7 @@ type TargetRecord struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-// StableRecord 是最近一次成功提交的完整快照（简化方案 4.2、5.1）。
+// StableRecord 是最近一次成功提交的完整快照。
 //
 // 恢复、扩容和同版副本对齐都读它，不读当时的 spec。
 type StableRecord struct {
@@ -79,7 +79,7 @@ type StableRecord struct {
 	CommittedAt *metav1.Time `json:"committedAt,omitempty"`
 }
 
-// RecoveryRecord 是一次有界恢复的事实（简化方案 6.5）。
+// RecoveryRecord 是一次有界恢复的事实。
 //
 // 恢复起点一旦持久化就不随控制器重启刷新；恢复预算与发布预算独立。
 type RecoveryRecord struct {
@@ -95,7 +95,7 @@ type RecoveryRecord struct {
 	// BaselineRelease 是要恢复到的基线 release。首次部署失败时为空。
 	BaselineRelease string `json:"baselineRelease,omitempty"`
 
-	// StopCandidate 表示为恢复需要停止候选（简化方案 6.5 的冷重建分支）。
+	// StopCandidate 表示为恢复需要停止候选（ScaleInFirst 授权下的冷重建分支）。
 	StopCandidate bool `json:"stopCandidate,omitempty"`
 
 	// SwitchedBackAt 是入口切回基线的时刻，传播延迟从它起算。
@@ -103,7 +103,7 @@ type RecoveryRecord struct {
 	SwitchedBackAt *metav1.Time `json:"switchedBackAt,omitempty"`
 }
 
-// OperationRecord 是一次进行中或待收尾的操作（简化方案 5.1）。
+// OperationRecord 是一次进行中或待收尾的操作。
 //
 // 除了现场推导不出来的事实，它不保存执行阶段。
 type OperationRecord struct {
@@ -166,7 +166,7 @@ func (r *OperationRecord) Recovering() bool {
 	return r != nil && r.Recovery != nil && r.Result == ""
 }
 
-// AttemptRecord 是最近一次受理尝试的结果（简化方案 5.1、5.4）。
+// AttemptRecord 是最近一次受理尝试的结果。
 //
 // 同一失败内容不自动重发：只有内容变化或新的重试标识才授权再试一次。
 type AttemptRecord struct {
@@ -190,7 +190,7 @@ type AttemptRecord struct {
 	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
 
 	// Residue 是有界残留摘要：清理受阻或资源释放未知时记在这里，
-	// 而不是继续保留 operation 阻止后续发布（简化方案 6.6）。
+	// 而不是继续保留 operation 阻止后续发布。
 	// +optional
 	Residue string `json:"residue,omitempty"`
 }

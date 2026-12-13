@@ -39,7 +39,7 @@ const (
 // ActionKind 是决策产出的资源动作类型。
 //
 // 每轮最多一个动作：跨对象的操作没有事务，一轮只做一个有因果依赖的动作，
-// 中途失败时下一次调谐能从现场重新判断（简化方案 5.3）。
+// 中途失败时下一次调谐能从现场重新判断。
 type ActionKind string
 
 const (
@@ -116,7 +116,7 @@ type Decision struct {
 	Explanation string
 }
 
-// Decide 是唯一的业务决策入口（简化方案 5.2）。
+// Decide 是唯一的业务决策入口。
 //
 // 顺序是硬约束：
 //  1. 现场有不可信问题时阻断危险动作；
@@ -512,7 +512,7 @@ func cleanupResidual(decision Decision, snapshot Snapshot, stale []DeploymentVie
 		"idle: 删除残留 release "+stale[0].Release), snapshot)
 }
 
-// alignReplicas 在内容不变时对齐副本规模（简化方案 5.4）。
+// alignReplicas 在内容不变时对齐副本规模。
 func alignReplicas(decision Decision, snapshot Snapshot) Decision {
 	stable := decision.Status.Stable
 	wanted := snapshot.CR.Spec.ReplicasOrDefault()

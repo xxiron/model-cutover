@@ -40,7 +40,7 @@ import (
 // applierRetryInterval 是资源动作失败后的重试间隔。
 const applierRetryInterval = 5 * time.Second
 
-// Reconciler 串联 Observe → Decide → Apply（简化方案 3.2）。
+// Reconciler 串联 Observe → Decide → Apply 三步调谐循环。
 //
 // 依赖全部通过接口或可替换实现注入：时钟用于测试、验收用于 envtest
 // 与真实集群的切换。
@@ -139,7 +139,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 // reportApplyError 把资源动作失败落到 status 并返回重试结果。
 //
 // 删除动作有一条例外：目标 Deployment 已经零副本且没有 Pod，只是删除调用本身失败时，
-// 按简化方案 6.6 的收尾豁免结束操作，不保留一个永远删不掉的 operation。
+// 按收尾豁免结束操作，把残留摘要记进 lastAttempt，不保留一个永远删不掉的 operation。
 func (r *Reconciler) reportApplyError(
 	ctx context.Context,
 	cr *v1alpha1.ModelCutover,

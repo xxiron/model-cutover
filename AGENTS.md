@@ -1,7 +1,7 @@
 # model-cutover - AI Agent Guide
 
-先读 `README.md`：架构、状态语义、配置项都在那里。设计口径与代码不一致时，以代码注释和
-`internal/controller/decide.go` 的实际分支为准；仓库外的 `docs/` 是过程记录，不随仓库发布。
+先读 `README.md` 与 `docs/design.md`：架构、状态语义、配置项都在那里。设计口径与代码不一致时，以代码注释和
+`internal/controller/decide.go` 的实际分支为准；本地集群验证记录见 `docs/verification.md`。
 
 ## 当前架构（改代码前先看这段）
 
@@ -19,7 +19,7 @@
 
 - **每轮最多一个资源动作**。跨对象没有事务，所以一轮只做一个有因果依赖的动作。
 - **首个资源副作用前必须有持久化记录**：`ActionAcceptOperation` / `ActionBeginRecovery` 都是只写 status 的动作。
-- **status 只有一个写入口**：`StatusStore.Apply`，用 merge patch 发送差异字段。
+- **status 只有一个写入口**：`StatusStore.Apply`，用带乐观锁的 merge patch（`MergeFromWithOptimisticLock`）发送差异字段，409 时通过 `APIReader` 重读并退避重试。
 - **决策不读集群、不发 HTTP、不读真实时间**。验收在 Observe 里做，时间从 `internal/clock` 取。
 - **没有删除 finalizer**：Service 与 Deployment 都挂 CR 的 controller ownerReference，删除交给 Kubernetes GC。
 

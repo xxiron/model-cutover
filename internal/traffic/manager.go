@@ -14,8 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package traffic 管理稳定 Service：创建、归属与端口校验、selector 切换、端点计数
-// （简化方案 4.1、5.3、8）。
+// Package traffic 管理稳定 Service：创建、归属与端口校验、selector 切换、端点计数。
 //
 // Service 的地址、ClusterIP 与对外端口不随模型版本改变；只有 selector 的 release
 // 取值在切流时变化。targetPort 固定使用命名端口 http，因此各版本运行端口可以不同。
@@ -157,7 +156,7 @@ func (m *Manager) SwitchTo(
 	return switchedAt, nil
 }
 
-// Detach 把 selector 撤到保留值，用于失败后没有可信目标的情况（简化方案 6.5）。
+// Detach 把 selector 撤到保留值，用于失败后没有可信目标的情况。
 func (m *Manager) Detach(ctx context.Context, cr *v1alpha1.ModelCutover) error {
 	service, err := m.get(ctx, cr)
 	if err != nil {
@@ -172,7 +171,7 @@ func (m *Manager) Detach(ctx context.Context, cr *v1alpha1.ModelCutover) error {
 	return m.writeSelector(ctx, service, ReservedRelease)
 }
 
-// EndpointCounts 是稳定 Service 当前接流端点的计数（简化方案 5.3、6.4）。
+// EndpointCounts 是稳定 Service 当前接流端点的计数。
 type EndpointCounts struct {
 	// TargetEndpoints 是 ready、未终止且指向目标 Pod 的 IPv4 端点数。
 	TargetEndpoints int
@@ -264,7 +263,7 @@ func (m *Manager) create(ctx context.Context, cr *v1alpha1.ModelCutover) (*corev
 		},
 		Spec: corev1.ServiceSpec{
 			Type: corev1.ServiceTypeClusterIP,
-			// 创建时使用保留 selector：候选验收通过前不能接流（简化方案 5.3、6.1）。
+			// 创建时使用保留 selector：候选验收通过前不能接流。
 			Selector: v1alpha1.ReleaseSelector(cr.Name, ReservedRelease),
 			Ports: []corev1.ServicePort{{
 				Name:       v1alpha1.ServingPortName,
@@ -296,7 +295,7 @@ func (m *Manager) writeSelector(ctx context.Context, service *corev1.Service, re
 
 // checkServicePort 校验已有 Service 的端口与 spec 一致。
 //
-// 端口创建后固定（简化方案 4.4）：换端口等于换访问地址，必须由用户显式重建 Service。
+// 端口创建后固定：换端口等于换访问地址，必须由用户显式重建 Service。
 func checkServicePort(service *corev1.Service, want int32) error {
 	for _, port := range service.Spec.Ports {
 		if port.Name != v1alpha1.ServingPortName {

@@ -18,7 +18,7 @@ package v1alpha1
 
 import "strings"
 
-// RuntimeSpec 是推理引擎的协议层配置（简化方案 4.4）。
+// RuntimeSpec 是推理引擎的协议层配置。
 //
 // 这里没有 engine 字段：引擎名不能代表实际协议行为，兼容性按接口行为判断。
 type RuntimeSpec struct {
@@ -29,7 +29,7 @@ type RuntimeSpec struct {
 	Protocol string `json:"protocol,omitempty"`
 
 	// Model 是请求体的 model 字段。留空时从 GET /v1/models 唯一发现，
-	// 发现多个即视为配置错误（简化方案 4.2）。
+	// 发现多个即视为配置错误。
 	// +optional
 	Model string `json:"model,omitempty"`
 
@@ -47,7 +47,7 @@ type RuntimeSpec struct {
 	Port int32 `json:"port,omitempty"`
 
 	// AuthSecretRef 是同一 namespace 下版本化 immutable Secret 的名字。
-	// 只保存引用与对象身份，不保存 token 明文或摘要（简化方案 4.2）。
+	// 只保存引用与对象身份，不保存 token 明文或摘要。
 	// +optional
 	AuthSecretRef string `json:"authSecretRef,omitempty"`
 }
@@ -76,7 +76,7 @@ func (s RuntimeSpec) PortOrDefault() int32 {
 	return DefaultRuntimePort
 }
 
-// RuntimeSnapshot 保存发布时生效的运行配置（简化方案 4.2）。
+// RuntimeSnapshot 保存发布时生效的运行配置。
 //
 // 恢复时必须用快照里的这份，不用当时的 spec：用户在被拒绝的发布期间改了 spec，
 // 恢复不该跟着用新值。

@@ -25,7 +25,7 @@ import (
 // defaultMaxConnections 是调用方没有指定并发上限时的空闲连接数。
 const defaultMaxConnections = 4
 
-// NewClient 造一个受控的 HTTP client（简化方案 5.2、8）：
+// NewClient 造一个受控的 HTTP client：
 //   - 直连目标地址，禁用 proxy（不能继承环境变量里的 HTTP_PROXY，否则探测会打到代理上）；
 //   - 禁重定向，3xx 按非 200 判失败，不跟到别的地址；
 //   - 有超时：client.Timeout 兜底，每次请求的 context 再按单次超时收紧。

@@ -23,7 +23,7 @@ import (
 	"github.com/xxiron/model-cutover/api/v1alpha1"
 )
 
-// 只保留三条有决策价值的指标（简化方案 9.5）：发布耗时、恢复耗时和操作结果计数。
+// 只保留四条旁路指标：发布耗时、恢复耗时、操作结果计数与 status 写入计数。
 // 不新建度量框架，也不把可用性结论建立在控制面指标上。
 var (
 	rolloutDurationSeconds = prometheus.NewHistogram(prometheus.HistogramOpts{

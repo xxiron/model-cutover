@@ -14,7 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package identity 负责四类标识的计算（简化方案 4.3）：
+// Package identity 负责四类标识的计算：
 //
 //	revision 短哈希  权重 digest 内容哈希的前 12 位，只写标签，仅用于展示；
 //	template-hash    有效运行模板规范化 JSON 的完整 SHA-256；
@@ -58,7 +58,7 @@ type ReleaseIdentity struct {
 	Fingerprint string
 }
 
-// EffectiveTemplate 返回「有效运行模板」和对应的标识（简化方案 4.3）。
+// EffectiveTemplate 返回「有效运行模板」和对应的标识。
 //
 // 顺序不能变，否则 release 与 template-hash 会互相依赖：
 //  1. 移除派生标签与哈希字段，保证规范化幂等；
@@ -123,7 +123,7 @@ func stripManagedMetadata(template *corev1.PodTemplateSpec) *corev1.PodTemplateS
 // injectRunMetadata 把 digest、runtime 与 GPU 配置写进模板注解。
 //
 // 它们决定「跑的是什么、怎么跑」，必须进 template-hash：改 runtime.model 或 GPU 后端
-// 会产生新的 release，而不是复用旧 Deployment 原地改模板（简化方案 4.3、3.3）。
+// 会产生新的 release，而不是复用旧 Deployment 原地改模板。
 func injectRunMetadata(
 	template *corev1.PodTemplateSpec,
 	revisionDigest string,
@@ -200,7 +200,7 @@ func ShortDigest(digest string) string {
 // fingerprintOf 计算内容指纹。
 //
 // 覆盖「改变部署内容」的字段：revision、template-hash、runtime 快照、GPU 模式与资源名。
-// 不覆盖副本数、更新方式、时间预算与重试标识：只改这些不算内容变化（简化方案 5.4）。
+// 不覆盖副本数、更新方式、时间预算与重试标识：只改这些不算内容变化。
 func fingerprintOf(releaseIdentity ReleaseIdentity, spec *v1alpha1.ModelCutoverSpec) string {
 	payload := struct {
 		Revision     string                   `json:"revision"`

@@ -59,7 +59,7 @@ fmt: ## Run go fmt against code.
 vet: ## Run go vet against code.
 	go vet ./...
 
-# RACE 是 go test 的竞态检测开关（CR 第 2 轮 #21）。
+# RACE 是 go test 的竞态检测开关。
 #
 # 之前 -race 从未在任何环境跑过：唯一的并发用例（TestConcurrentSampleIsRaceFree）
 # 也没有任何断言，数据竞争一旦引入没人会发现。默认打开；显式置空可临时关掉：
@@ -74,7 +74,7 @@ test: manifests generate fmt vet envtest ## Run tests.
 	@bash ./hack/bash/fetch-envtest.sh $(ENVTEST_K8S_VERSION)
 	KUBEBUILDER_ASSETS="$(shell bash ./hack/bash/fetch-envtest.sh $(ENVTEST_K8S_VERSION) >/dev/null && echo "$(pwd)/$(LOCALBIN)/k8s/v$(ENVTEST_K8S_VERSION)")" go test $(RACE) $$(go list ./...) -coverprofile cover.out
 
-# 集群级 e2e 不在本仓库：简化方案要求真实 GPU 行为在专用集群按 9.4 的场景验证，
+# 集群级 e2e 不在本仓库：真实 GPU 行为需要在专用集群按 docs/verification.md 验证，
 # 不提供可在此仓库直接跑的 Kind 套件。
 
 .PHONY: lint
