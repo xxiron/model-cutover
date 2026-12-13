@@ -6,7 +6,7 @@
 
 运行在 Kubernetes 上的 GPU 模型服务切流控制器，面向单机单卡或多副本的 OpenAI 兼容推理服务。对外地址固定，发布前用真实生成请求验收候选 Pod，失败时按冻结基线恢复一次。`cutover` 指计划内的一次性切换，不做按比例灰度，也不做滚动混流。短名 `mc`。
 
-文档：[设计说明](docs/design.md) · [本地集群验证](docs/verification.md) · [单卡容量参考](docs/capacity-and-cost.md)
+文档：[设计说明](docs/design.md) · [本地集群验证](docs/verification.md) · [单卡容量参考](docs/capacity-and-cost.md) · [代码索引](docs/code-index.md)
 
 ## 为什么不用原生 Deployment 滚动更新
 
@@ -233,6 +233,7 @@ make uninstall                 # 删除 CRD 和全部 ModelCutover
 
 - [docs/design.md](docs/design.md)：设计说明、控制面模型、设计取舍与源码导览；
 - [docs/verification.md](docs/verification.md)：本地 K8s 集群实跑记录、未覆盖项与调试过程发现的问题；
-- [docs/capacity-and-cost.md](docs/capacity-and-cost.md)：单卡 vLLM 实测吞吐与副本数估算参考。
+- [docs/capacity-and-cost.md](docs/capacity-and-cost.md)：单卡 vLLM 实测吞吐与副本数估算参考；
+- [docs/code-index.md](docs/code-index.md)：按文件与符号整理的代码索引，含调用链、动作闭集与按任务找代码。
 
 API 版本是 v1alpha1，先在测试集群验证。
