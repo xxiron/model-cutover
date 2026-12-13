@@ -4,18 +4,18 @@
 [![Tests](https://github.com/xxiron/model-cutover/actions/workflows/test.yml/badge.svg)](https://github.com/xxiron/model-cutover/actions/workflows/test.yml)
 ![Go](https://img.shields.io/badge/Go-1.26-00ADD8)
 
-面向 GPU 集群的 Kubernetes 大模型推理服务切流控制器（面向单机单卡/多副本 OpenAI 兼容服务）。对外地址固定，发布前用真实生成请求验收候选 Pod，失败时按冻结基线做一次有界恢复。`cutover` 指计划内的一次性完整切换，不做按比例灰度，也不做滚动混流。CRD 短名 `mc`。
+运行在 Kubernetes 上的 GPU 模型服务切流控制器，面向单机单卡或多副本的 OpenAI 兼容推理服务。对外地址固定，发布前用真实生成请求验收候选 Pod，失败时按冻结基线恢复一次。`cutover` 指计划内的一次性切换，不做按比例灰度，也不做滚动混流。短名 `mc`。
 
 文档：[设计说明](docs/design.md) · [本地集群验证](docs/verification.md) · [单卡容量参考](docs/capacity-and-cost.md)
 
 ## 为什么不用原生 Deployment 滚动更新
 
-| 推理发布约束 | 原生 Deployment | ModelCutover |
+| 问题 | 原生 Deployment | ModelCutover |
 | --- | --- | --- |
-| 显存不可超卖 | `maxUnavailable=0` 时新 Pod 停在 Pending，旧 Pod 占卡互等；超时只报状态不回滚 | 每个 release 独立 Deployment；`Surge` 超时触发有界恢复，资源仅够一套时显式选 `ScaleInFirst` |
-| 生成结果不可混跑 | 新旧副本按批次混流，多轮会话输出突变但 HTTP 均为 200 | 一次性改稳定 Service `selector`，传播等待并确认 `EndpointSlice` 收敛后提交 |
-| HTTP 200 不等于能生成 | 仅看 kubelet 探针，权重异常或空输出仍会接流 | 切流前直连候选 Pod IP 发真实生成请求，校验非空输出或 `completion_tokens > 0` |
-| 失败恢复与防空转 | 需人工介入或反复重建占卡 | 独立恢复预算、只恢复一次；同一失败内容默认阻断，换 `retryToken` 才授权重试 |
+| 显存不可超卖 | `maxUnavailable=0` 时新 Pod 停在 Pending，旧 Pod 占卡互等；超时只报状态不回滚 | 每个 release 一个 Deployment；`Surge` 超时触发一次有界恢复，资源仅够一套时选 `ScaleInFirst` |
+| 生成结果不可混跑 | 新旧副本按批次混流，多轮会话输出变化但 HTTP 都是 200 | 一次性改稳定 Service `selector`，传播等待并确认 `EndpointSlice` 收敛后提交 |
+| 端口通不等于能出 token | 仅看 kubelet 探针，权重异常或空输出仍会接流 | 切流前直连候选 Pod IP 发生成请求，校验非空输出或 `completion_tokens > 0` |
+| 失败恢复与重复重试 | 需人工介入或持续重建占卡 | 独立恢复预算、只恢复一次；同一失败内容默认阻断，换 `retryToken` 才再试 |
 
 ## 做什么
 
@@ -41,7 +41,7 @@ flowchart LR
     Svc -. "验收通过后切 selector" .-> DepB["Release B Deployment"]
 
     subgraph Controller["ModelCutover 控制器（不在请求链路上）"]
-        Observe["Observe<br/>读现场 + 直连 PodIP 生成验收"] --> Decide["Decide（纯函数）<br/>最多产出 1 个动作"] --> Apply["Apply + StatusStore<br/>幂等动作 + 乐观锁 MergePatch"]
+        Observe["Observe<br/>读现场 + 直连 PodIP 验收"] --> Decide["Decide（纯函数）<br/>最多产出 1 个动作"] --> Apply["Apply + StatusStore<br/>幂等动作 + 乐观锁 MergePatch"]
     end
 
     Observe -. "POST /v1/chat/completions" .-> DepB
@@ -226,10 +226,13 @@ make uninstall                 # 删除 CRD 和全部 ModelCutover
 
 ## 验证与文档
 
-- **测试与验证**：82 个离线与子包单元测试（含 `StatusStore` 乐观锁 409 重试、协议字面量边界与准入校验）+ `envtest` 冒烟，CI 覆盖 `lint` 与 `go test -race ./...`；本地 K8s 集群已开启 Validating Webhook（`failurePolicy=Fail`）与 HTTPS 鉴权（`TokenReview` / `SubjectAccessReview`）Prometheus 抓取，跑通首次部署、单/多副本 Surge 换版、`ScaleInFirst`、验收失败恢复、`retryToken` 阻断与 GC 级联回收。
-- **文档**：
-  - [docs/design.md](docs/design.md)：设计白皮书、五个核心模型、关键取舍及与 Deployment / 渐进式交付工具的对比；
-  - [docs/verification.md](docs/verification.md)：本地 K8s 集群端到端实跑记录与真实集群排障复盘；
-  - [docs/capacity-and-cost.md](docs/capacity-and-cost.md)：单卡 vLLM 吞吐、并发上限与成本换算参考（用于规划副本数与扩容水位）。
+- 单元测试与 `envtest`：仓库包含 82 个单元测试（覆盖离线决策、标识计算、验收、准入校验与 `StatusStore` 乐观锁 409 重试）及 `envtest` 冒烟用例，CI 运行 `lint` 与 `go test -race ./...`。
+- 本地集群实跑：在本地 Kubernetes 集群上开启准入 webhook（`failurePolicy=Fail`）与 HTTPS 鉴权（`TokenReview` / `SubjectAccessReview`）指标抓取，跑过首次部署、单/多副本 Surge 换版、`ScaleInFirst`、验收失败恢复、`retryToken` 阻断与 GC 回收（模型服务与 GPU 设备插件使用本地替身）。
+
+延伸阅读：
+
+- [docs/design.md](docs/design.md)：设计说明、控制面模型、设计取舍与源码导览；
+- [docs/verification.md](docs/verification.md)：本地 K8s 集群实跑记录、未覆盖项与调试过程发现的问题；
+- [docs/capacity-and-cost.md](docs/capacity-and-cost.md)：单卡 vLLM 实测吞吐与副本数估算参考。
 
 API 版本是 v1alpha1，先在测试集群验证。
