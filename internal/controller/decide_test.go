@@ -649,3 +649,74 @@ func TestBlockedStatusForApplyError(t *testing.T) {
 		t.Fatalf("期望原因 ContentDrift，实际 %q", status.Reason)
 	}
 }
+
+// TestDecideRecordsFailureActionOnTerminalFailures 验证恢复超时、恢复受阻与首次无基线收尾均产出 ActionRecordFailure。
+func TestDecideRecordsFailureActionOnTerminalFailures(t *testing.T) {
+	t.Run("恢复预算到期", func(t *testing.T) {
+		cr := testCR()
+		snapshot := testSnapshot(t, cr)
+		operation := inFlightOperation(snapshot, v1alpha1.UpdateStrategySurge)
+		operation.Recovery = &v1alpha1.RecoveryRecord{
+			Reason:    v1alpha1.ReasonRolloutTimedOut,
+			StartedAt: timePtr(testNow().Add(-20 * time.Minute)),
+			Deadline:  timePtr(testNow().Add(-time.Second)),
+		}
+		cr.Status.Operation = operation
+		cr.Status.LastAttempt = &v1alpha1.AttemptRecord{Fingerprint: snapshot.Target.Fingerprint}
+
+		decision := Decide(snapshot)
+		if decision.Action.Kind != ActionRecordFailure {
+			t.Fatalf("期望产出 ActionRecordFailure，实际 %q", decision.Action.Kind)
+		}
+		if decision.Status.Phase != v1alpha1.PhaseBlocked || decision.Status.Reason != v1alpha1.ReasonRecoveryTimedOut {
+			t.Fatalf("期望 Blocked/RecoveryTimedOut，实际 %s/%s", decision.Status.Phase, decision.Status.Reason)
+		}
+		if decision.Status.Operation.Result != v1alpha1.ResultFailed {
+			t.Fatalf("期望结果 Failed，实际 %q", decision.Status.Operation.Result)
+		}
+	})
+
+	t.Run("Surge 基线不可用且无停机授权", func(t *testing.T) {
+		cr := testCR()
+		baselineTarget := v1alpha1.TargetRecord{Release: "baseline", Fingerprint: "fp-baseline"}
+		snapshot := testSnapshot(t, cr)
+		operation := inFlightOperation(snapshot, v1alpha1.UpdateStrategySurge)
+		operation.Baseline = &v1alpha1.StableRecord{Target: baselineTarget, Replicas: 1}
+		operation.Recovery = &v1alpha1.RecoveryRecord{
+			Reason:          v1alpha1.ReasonAcceptanceFailed,
+			StartedAt:       timePtr(testNow()),
+			Deadline:        timePtr(testNow().Add(time.Minute)),
+			BaselineRelease: "baseline",
+		}
+		cr.Status.Operation = operation
+
+		decision := Decide(snapshot)
+		if decision.Action.Kind != ActionRecordFailure {
+			t.Fatalf("期望产出 ActionRecordFailure，实际 %q", decision.Action.Kind)
+		}
+		if decision.Status.Reason != v1alpha1.ReasonRecoveryBlocked {
+			t.Fatalf("期望原因 RecoveryBlocked，实际 %q", decision.Status.Reason)
+		}
+	})
+
+	t.Run("首次部署失败归零并撤路由后记录失败", func(t *testing.T) {
+		cr := testCR()
+		snapshot := testSnapshot(t, cr)
+		operation := inFlightOperation(snapshot, v1alpha1.UpdateStrategySurge)
+		operation.Recovery = &v1alpha1.RecoveryRecord{
+			Reason:    v1alpha1.ReasonAcceptanceFailed,
+			StartedAt: timePtr(testNow()),
+			Deadline:  timePtr(testNow().Add(time.Minute)),
+		}
+		cr.Status.Operation = operation
+		snapshot.Deployments = []DeploymentView{deploymentView(snapshot.Target.Release, 0, 0)}
+
+		decision := Decide(snapshot)
+		if decision.Action.Kind != ActionRecordFailure {
+			t.Fatalf("期望产出 ActionRecordFailure，实际 %q", decision.Action.Kind)
+		}
+		if decision.Status.Reason != v1alpha1.ReasonNoBaseline {
+			t.Fatalf("期望原因 NoBaseline，实际 %q", decision.Status.Reason)
+		}
+	})
+}

@@ -126,7 +126,7 @@ func findEnvTestBinaryDir() string {
 	base := filepath.Join(root, "bin", "k8s")
 	entries, err := os.ReadDir(base)
 	if err != nil {
-		logf.Log.Info("envtest binaries not found",
+		logf.Log.Info("Envtest binaries not found",
 			"path", base,
 			"hint", "run hack/bash/fetch-envtest.sh or set KUBEBUILDER_ASSETS")
 		return ""
@@ -156,7 +156,7 @@ func hasAll(dir string, names ...string) bool {
 // newTestReconciler 组装一个使用 stub 验收与假时钟的 Reconciler。
 func newTestReconciler(apiClient client.Client, injectedClock clock.Clock, verifier accept.Verifier) *Reconciler {
 	workloadManager := &workload.Manager{Client: apiClient}
-	trafficManager := &traffic.Manager{Client: apiClient, Now: injectedClock.Now}
+	trafficManager := &traffic.Manager{Client: apiClient, Clock: injectedClock}
 	statusStore := &StatusStore{Client: apiClient}
 
 	return &Reconciler{

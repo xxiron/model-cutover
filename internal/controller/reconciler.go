@@ -65,11 +65,14 @@ type Reconciler struct {
 
 // NewReconciler 组装生产实现。
 func NewReconciler(mgr ctrl.Manager) *Reconciler {
+	realClock := clock.Real{}
 	workloadManager := &workload.Manager{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}
-	trafficManager := &traffic.Manager{Client: mgr.GetClient(), Now: time.Now}
+	trafficManager := &traffic.Manager{Client: mgr.GetClient(), Clock: realClock}
+	tokenSource := &auth.FromSecret{Reader: mgr.GetAPIReader(), Clock: realClock}
 
 	verifier := &accept.HTTPVerifier{
-		Tokens: &auth.FromSecret{Reader: mgr.GetAPIReader()},
+		Tokens: tokenSource,
+		Clock:  realClock,
 	}
 
 	statusStore := &StatusStore{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}
@@ -78,7 +81,7 @@ func NewReconciler(mgr ctrl.Manager) *Reconciler {
 	return &Reconciler{
 		Status:   statusStore,
 		Events:   &EventRecorder{Recorder: mgr.GetEventRecorder("modelcutover")},
-		Observer: NewObserver(mgr.GetClient(), workloadManager, trafficManager, verifier, clock.Real{}),
+		Observer: NewObserver(mgr.GetClient(), workloadManager, trafficManager, verifier, realClock),
 		Applier:  &Applier{Workloads: workloadManager, Traffic: trafficManager},
 		Metrics:  &Metrics{},
 	}
@@ -105,7 +108,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	snapshot, err := r.Observer.Observe(ctx, cr)
 	if err != nil {
-		logger.Error(err, "观察现场失败")
+		logger.Error(err, "Failed to observe ModelCutover")
 		r.Events.Emit(cr, Event{
 			Reason:  v1alpha1.ReasonInvalidConfiguration,
 			Message: "观察现场失败：" + err.Error(),
@@ -115,7 +118,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	decision := Decide(snapshot)
-	logger.V(1).Info("决策完成",
+	logger.V(1).Info("Decided reconcile action for ModelCutover",
 		"action", string(decision.Action.Kind),
 		"phase", string(decision.Status.Phase),
 		"explanation", decision.Explanation)
@@ -128,7 +131,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		r.Events.Emit(cr, event)
 	}
 	if err := r.Status.Apply(ctx, req.NamespacedName, decision.Status); err != nil {
-		logger.Error(err, "写入 status 失败")
+		logger.Error(err, "Failed to update ModelCutover status")
 		return ctrl.Result{}, err
 	}
 	r.Metrics.observe(snapshot, decision)
@@ -151,7 +154,7 @@ func (r *Reconciler) reportApplyError(
 		"modelcutover", client.ObjectKeyFromObject(cr).String(),
 		"action", string(decision.Action.Kind),
 	)
-	logger.Error(applyErr, "执行资源动作失败")
+	logger.Error(applyErr, "Failed to apply resource action for ModelCutover")
 
 	status := blockedStatusForApplyError(snapshot, applyErr)
 	if view, ok := snapshot.deploymentFor(decision.Action.Release); ok &&
@@ -166,7 +169,7 @@ func (r *Reconciler) reportApplyError(
 		Warning: true,
 	})
 	if statusErr := r.Status.Apply(ctx, client.ObjectKeyFromObject(cr), status); statusErr != nil {
-		logger.Error(statusErr, "写入阻断状态失败")
+		logger.Error(statusErr, "Failed to record blocked status for ModelCutover")
 		return ctrl.Result{}, statusErr
 	}
 	return ctrl.Result{RequeueAfter: applierRetryInterval}, nil

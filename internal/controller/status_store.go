@@ -73,14 +73,14 @@ func (s *StatusStore) Apply(
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("StatusStore.Apply: %w", ctx.Err())
+				return fmt.Errorf("status: %w", ctx.Err())
 			case <-time.After(conflictBackoff(attempt)):
 			}
 		}
 
 		current := &v1alpha1.ModelCutover{}
 		if err := s.reader().Get(ctx, key, current); err != nil {
-			return fmt.Errorf("StatusStore.Apply: 读取对象失败: %w", err)
+			return fmt.Errorf("status: 读取对象失败: %w", err)
 		}
 
 		base := current.DeepCopy()
@@ -94,11 +94,11 @@ func (s *StatusStore) Apply(
 				lastErr = err
 				continue
 			}
-			return fmt.Errorf("StatusStore.Apply: patch status 失败: %w", err)
+			return fmt.Errorf("status: patch status 失败: %w", err)
 		}
 		return nil
 	}
-	return fmt.Errorf("StatusStore.Apply: %d 次尝试后仍然冲突: %w", maxAttempts, lastErr)
+	return fmt.Errorf("status: %d 次尝试后仍然冲突: %w", maxAttempts, lastErr)
 }
 
 // notifyWrite 调用一次观察回调。

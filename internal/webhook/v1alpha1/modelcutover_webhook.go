@@ -62,7 +62,7 @@ func (v *ModelCutoverValidator) ValidateCreate(
 	_ context.Context,
 	modelCutover *modelcutoverv1alpha1.ModelCutover,
 ) (admission.Warnings, error) {
-	webhookLog.V(1).Info("校验创建", "name", modelCutover.GetName())
+	webhookLog.V(1).Info("Validated ModelCutover creation", "name", modelCutover.GetName())
 	return nil, validateSpec(&modelCutover.Spec)
 }
 
@@ -70,10 +70,10 @@ func (v *ModelCutoverValidator) ValidateCreate(
 func (v *ModelCutoverValidator) ValidateUpdate(
 	_ context.Context,
 	_ *modelcutoverv1alpha1.ModelCutover,
-	newObject *modelcutoverv1alpha1.ModelCutover,
+	newCutover *modelcutoverv1alpha1.ModelCutover,
 ) (admission.Warnings, error) {
-	webhookLog.V(1).Info("校验更新", "name", newObject.GetName())
-	return nil, validateSpec(&newObject.Spec)
+	webhookLog.V(1).Info("Validated ModelCutover update", "name", newCutover.GetName())
+	return nil, validateSpec(&newCutover.Spec)
 }
 
 // ValidateDelete 实现 admission.Validator。删除不做拦截。
@@ -97,8 +97,8 @@ func validateSpec(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
 	if spec.Replicas < 1 {
 		return fmt.Errorf("spec.replicas=%d 必须至少为 1", spec.Replicas)
 	}
-	if port := spec.ServicePort; port < 0 || port > 65535 {
-		return fmt.Errorf("spec.servicePort=%d 不在 1-65535 之间", port)
+	if err := validateOptionalPort("spec.servicePort", spec.ServicePort); err != nil {
+		return err
 	}
 
 	switch spec.StrategyOrDefault() {
@@ -124,21 +124,26 @@ func validateSpec(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
 
 // validateRuntime 校验协议层配置。
 func validateRuntime(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
-	protocol := spec.Runtime.ProtocolOrDefault()
-	if protocol != modelcutoverv1alpha1.ProtocolOpenAI {
-		return fmt.Errorf("spec.runtime.protocol=%q 本期只支持 %q", protocol, modelcutoverv1alpha1.ProtocolOpenAI)
+	protocolName := spec.Runtime.ProtocolOrDefault()
+	if protocolName != modelcutoverv1alpha1.ProtocolOpenAI {
+		return fmt.Errorf("spec.runtime.protocol=%q 本期只支持 %q", protocolName, modelcutoverv1alpha1.ProtocolOpenAI)
 	}
 
-	path := spec.Runtime.PathOrDefault()
-	if path != modelcutoverv1alpha1.InferencePathChatCompletions &&
-		path != modelcutoverv1alpha1.InferencePathCompletions {
-		return fmt.Errorf("spec.runtime.path=%q 只允许 %s 或 %s", path,
+	inferencePath := spec.Runtime.PathOrDefault()
+	if inferencePath != modelcutoverv1alpha1.InferencePathChatCompletions &&
+		inferencePath != modelcutoverv1alpha1.InferencePathCompletions {
+		return fmt.Errorf("spec.runtime.path=%q 只允许 %s 或 %s", inferencePath,
 			modelcutoverv1alpha1.InferencePathChatCompletions,
 			modelcutoverv1alpha1.InferencePathCompletions)
 	}
 
-	if port := spec.Runtime.Port; port != 0 && (port < 1 || port > 65535) {
-		return fmt.Errorf("spec.runtime.port=%d 不在 1-65535 之间", port)
+	return validateOptionalPort("spec.runtime.port", spec.Runtime.Port)
+}
+
+// validateOptionalPort 校验可选端口字段：0 表示未显式指定（走默认值），非零必须在 1-65535 之间。
+func validateOptionalPort(fieldName string, port int32) error {
+	if port != 0 && (port < 1 || port > 65535) {
+		return fmt.Errorf("%s=%d 不在 1-65535 之间", fieldName, port)
 	}
 	return nil
 }
@@ -160,11 +165,11 @@ func validateGPU(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
 	return nil
 }
 
-// validateTimeBudget 校验三种预算都为正。
+// validateTimeBudget 校验时间预算：0 表示未显式指定（走默认值），显式填写不能为负。
 func validateTimeBudget(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
 	budget := spec.TimeBudget
 	if budget.RolloutSeconds < 0 || budget.RecoverySeconds < 0 || budget.CleanupSeconds < 0 {
-		return fmt.Errorf("spec.timeBudget 的三项预算都必须为正数")
+		return fmt.Errorf("spec.timeBudget 的三项预算都不能为负")
 	}
 	if budget.PropagationSeconds < 0 {
 		return fmt.Errorf("spec.timeBudget.propagationSeconds 不能为负")

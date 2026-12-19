@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/xxiron/model-cutover/api/v1alpha1"
+	"github.com/xxiron/model-cutover/internal/clock"
 )
 
 // TokenSource 按 namespace + Secret 名取 Bearer token。
@@ -51,14 +52,14 @@ type FromSecret struct {
 	Reader client.Reader
 	// TTL 是缓存时长，<=0 时用 DefaultTTL。
 	TTL time.Duration
-	// Now 是时钟，测试注入。
-	Now func() time.Time
+	// Clock 是注入的时钟，nil 时用 clock.Real{}。
+	Clock clock.Clock
 
-	mu    sync.Mutex
-	cache map[types.NamespacedName]entry
+	mutex sync.Mutex
+	cache map[types.NamespacedName]cacheEntry
 }
 
-type entry struct {
+type cacheEntry struct {
 	token    string
 	cachedAt time.Time
 }
@@ -78,16 +79,16 @@ func (s *FromSecret) Token(ctx context.Context, namespace, secretName string) (s
 	key := types.NamespacedName{Namespace: namespace, Name: secretName}
 	now := s.now()
 
-	s.mu.Lock()
-	if e, ok := s.cache[key]; ok && now.Sub(e.cachedAt) < s.ttl() {
-		s.mu.Unlock()
-		return e.token, nil
+	s.mutex.Lock()
+	if cached, ok := s.cache[key]; ok && now.Sub(cached.cachedAt) < s.ttl() {
+		s.mutex.Unlock()
+		return cached.token, nil
 	}
-	s.mu.Unlock()
+	s.mutex.Unlock()
 
 	var secret corev1.Secret
 	if err := s.Reader.Get(ctx, key, &secret); err != nil {
-		return "", fmt.Errorf("auth: 读取 Secret %s/%s: %w", namespace, secretName, err)
+		return "", fmt.Errorf("auth: 读取 Secret %s/%s 失败: %w", namespace, secretName, err)
 	}
 
 	token := string(secret.Data[v1alpha1.AuthTokenKey])
@@ -98,12 +99,12 @@ func (s *FromSecret) Token(ctx context.Context, namespace, secretName string) (s
 			namespace, secretName, v1alpha1.AuthTokenKey)
 	}
 
-	s.mu.Lock()
+	s.mutex.Lock()
 	if s.cache == nil {
-		s.cache = map[types.NamespacedName]entry{}
+		s.cache = map[types.NamespacedName]cacheEntry{}
 	}
-	s.cache[key] = entry{token: token, cachedAt: now}
-	s.mu.Unlock()
+	s.cache[key] = cacheEntry{token: token, cachedAt: now}
+	s.mutex.Unlock()
 
 	return token, nil
 }
@@ -116,8 +117,8 @@ func (s *FromSecret) ttl() time.Duration {
 }
 
 func (s *FromSecret) now() time.Time {
-	if s.Now != nil {
-		return s.Now()
+	if s.Clock != nil {
+		return s.Clock.Now()
 	}
-	return time.Now()
+	return (clock.Real{}).Now()
 }

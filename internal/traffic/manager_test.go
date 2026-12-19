@@ -101,8 +101,8 @@ func TestEnsureCreatesStableService(t *testing.T) {
 	}
 }
 
-// TestEnsureRejectsForeignKeyService 验证不接管他人的同名 Service。
-func TestEnsureRejectsForeignKeyService(t *testing.T) {
+// TestEnsureRejectsForeignService 验证不接管他人的同名 Service。
+func TestEnsureRejectsForeignService(t *testing.T) {
 	foreign := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
 	}
@@ -117,14 +117,14 @@ func TestEnsureRejectsForeignKeyService(t *testing.T) {
 // TestEnsureRejectsPortChange 验证端口创建后固定。
 func TestEnsureRejectsPortChange(t *testing.T) {
 	cr := testCR()
-	controller := true
+	isController := true
 	existing := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      "demo",
 			Namespace: "default",
 			OwnerReferences: []metav1.OwnerReference{{
 				UID:        cr.UID,
-				Controller: &controller,
+				Controller: &isController,
 			}},
 		},
 		Spec: corev1.ServiceSpec{

@@ -18,7 +18,6 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,39 +30,42 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/xxiron/model-cutover/api/v1alpha1"
+	"github.com/xxiron/model-cutover/internal/clock"
 )
 
+// testScheme 返回注册了 corev1 的 scheme。
 func testScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
-	s := runtime.NewScheme()
-	if err := corev1.AddToScheme(s); err != nil {
-		t.Fatalf("scheme: %v", err)
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("注册内置类型失败: %v", err)
 	}
-	return s
+	return scheme
 }
 
-func secret(name, token string) *corev1.Secret {
+// testSecret 构造一个包含 token 键的测试 Secret。
+func testSecret(name, token string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "llm"},
 		Data:       map[string][]byte{v1alpha1.AuthTokenKey: []byte(token)},
 	}
 }
 
-// countingReader 数 Get 次数，用来验证缓存真的命中。
+// countingReader 统计 Get 调用次数，用于验证缓存命中。
 type countingReader struct {
 	client.Reader
 	calls atomic.Int32
 }
 
-func (c *countingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-	c.calls.Add(1)
-	return c.Reader.Get(ctx, key, obj, opts...)
+func (r *countingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	r.calls.Add(1)
+	return r.Reader.Get(ctx, key, obj, opts...)
 }
 
-// 没配 authSecretRef 时返回空串、不读集群。
+// TestTokenSkipsWhenNoSecretRef 验证未配置 authSecretRef 时返回空串且不读集群。
 func TestTokenSkipsWhenNoSecretRef(t *testing.T) {
-	src := &FromSecret{Reader: fake.NewClientBuilder().WithScheme(testScheme(t)).Build()}
-	token, err := src.Token(context.Background(), "llm", "")
+	tokenSource := &FromSecret{Reader: fake.NewClientBuilder().WithScheme(testScheme(t)).Build()}
+	token, err := tokenSource.Token(context.Background(), "llm", "")
 	if err != nil {
 		t.Fatalf("没配 Secret 时不该报错: %v", err)
 	}
@@ -72,16 +74,15 @@ func TestTokenSkipsWhenNoSecretRef(t *testing.T) {
 	}
 }
 
-// 正常读到 token，且 TTL 内走缓存。
+// TestTokenReadsSecretAndCaches 验证正常读取 token 且在 TTL 内命中缓存。
 func TestTokenReadsSecretAndCaches(t *testing.T) {
-	base := time.Unix(1000, 0)
-	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(secret("qwen-token", "s3cret")).Build()
-	reader := &countingReader{Reader: c}
-	now := base
-	src := &FromSecret{Reader: reader, TTL: time.Minute, Now: func() time.Time { return now }}
+	fakeClock := clock.NewFake(time.Unix(1000, 0))
+	fakeClient := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(testSecret("qwen-token", "s3cret")).Build()
+	reader := &countingReader{Reader: fakeClient}
+	tokenSource := &FromSecret{Reader: reader, TTL: time.Minute, Clock: fakeClock}
 
 	for range 3 {
-		token, err := src.Token(context.Background(), "llm", "qwen-token")
+		token, err := tokenSource.Token(context.Background(), "llm", "qwen-token")
 		if err != nil {
 			t.Fatalf("读 token 失败: %v", err)
 		}
@@ -94,8 +95,8 @@ func TestTokenReadsSecretAndCaches(t *testing.T) {
 	}
 
 	// 过期后重新读。
-	now = base.Add(2 * time.Minute)
-	if _, err := src.Token(context.Background(), "llm", "qwen-token"); err != nil {
+	fakeClock.Advance(2 * time.Minute)
+	if _, err := tokenSource.Token(context.Background(), "llm", "qwen-token"); err != nil {
 		t.Fatalf("过期后读取失败: %v", err)
 	}
 	if got := reader.calls.Load(); got != 2 {
@@ -103,12 +104,12 @@ func TestTokenReadsSecretAndCaches(t *testing.T) {
 	}
 }
 
-// Secret 不存在 / 键缺失 / 值为空，都要报错——静默返回空串会让问题变成「一直 401」。
+// TestTokenReportsUnusableSecret 验证 Secret 不存在、键缺失或未注入 Reader 时均返回明确错误。
 func TestTokenReportsUnusableSecret(t *testing.T) {
 	t.Run("Secret 不存在", func(t *testing.T) {
-		c := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
-		src := &FromSecret{Reader: c}
-		_, err := src.Token(context.Background(), "llm", "missing")
+		fakeClient := fake.NewClientBuilder().WithScheme(testScheme(t)).Build()
+		tokenSource := &FromSecret{Reader: fakeClient}
+		_, err := tokenSource.Token(context.Background(), "llm", "missing")
 		if err == nil {
 			t.Fatal("Secret 不存在时应当报错")
 		}
@@ -118,13 +119,13 @@ func TestTokenReportsUnusableSecret(t *testing.T) {
 	})
 
 	t.Run("没有 token 键", func(t *testing.T) {
-		bad := &corev1.Secret{
+		badSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "bad", Namespace: "llm"},
 			Data:       map[string][]byte{"other": []byte("x")},
 		}
-		c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(bad).Build()
-		src := &FromSecret{Reader: c}
-		_, err := src.Token(context.Background(), "llm", "bad")
+		fakeClient := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(badSecret).Build()
+		tokenSource := &FromSecret{Reader: fakeClient}
+		_, err := tokenSource.Token(context.Background(), "llm", "bad")
 		if err == nil {
 			t.Fatal("缺 token 键时应当报错")
 		}
@@ -134,43 +135,42 @@ func TestTokenReportsUnusableSecret(t *testing.T) {
 	})
 
 	t.Run("没注入 Reader", func(t *testing.T) {
-		src := &FromSecret{}
-		_, err := src.Token(context.Background(), "llm", "x")
+		tokenSource := &FromSecret{}
+		_, err := tokenSource.Token(context.Background(), "llm", "x")
 		if err == nil || !strings.Contains(err.Error(), "Secret") {
 			t.Fatalf("没注入 Reader 时应当报错，实际 %v", err)
 		}
 	})
 }
 
-// 空 token 不缓存：Secret 刚建出来还没写数据时，不能把它钉住一分钟。
+// TestTokenDoesNotCacheEmptyValue 验证空 token 不被缓存，Secret 补写内容后立即生效。
 func TestTokenDoesNotCacheEmptyValue(t *testing.T) {
-	base := time.Unix(1000, 0)
-	now := base
-	empty := &corev1.Secret{
+	fakeClock := clock.NewFake(time.Unix(1000, 0))
+	emptySecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "later", Namespace: "llm"},
 		Data:       map[string][]byte{},
 	}
-	c := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(empty).Build()
-	src := &FromSecret{Reader: c, TTL: time.Minute, Now: func() time.Time { return now }}
+	fakeClient := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(emptySecret).Build()
+	tokenSource := &FromSecret{Reader: fakeClient, TTL: time.Minute, Clock: fakeClock}
 
-	if _, err := src.Token(context.Background(), "llm", "later"); err == nil {
+	if _, err := tokenSource.Token(context.Background(), "llm", "later"); err == nil {
 		t.Fatal("空值应当报错")
 	}
 
 	// 补上内容后立刻生效，不用等 TTL。
-	var got corev1.Secret
-	if err := c.Get(context.Background(), client.ObjectKey{Namespace: "llm", Name: "later"}, &got); err != nil {
-		t.Fatalf("读 Secret: %v", err)
+	var stored corev1.Secret
+	if err := fakeClient.Get(context.Background(), client.ObjectKey{Namespace: "llm", Name: "later"}, &stored); err != nil {
+		t.Fatalf("读 Secret 失败: %v", err)
 	}
-	if got.Data == nil {
-		got.Data = map[string][]byte{}
+	if stored.Data == nil {
+		stored.Data = map[string][]byte{}
 	}
-	got.Data[v1alpha1.AuthTokenKey] = []byte("now-ready")
-	if err := c.Update(context.Background(), &got); err != nil {
-		t.Fatalf("更新 Secret: %v", err)
+	stored.Data[v1alpha1.AuthTokenKey] = []byte("now-ready")
+	if err := fakeClient.Update(context.Background(), &stored); err != nil {
+		t.Fatalf("更新 Secret 失败: %v", err)
 	}
 
-	token, err := src.Token(context.Background(), "llm", "later")
+	token, err := tokenSource.Token(context.Background(), "llm", "later")
 	if err != nil {
 		t.Fatalf("补上内容后应当成功: %v", err)
 	}
@@ -179,8 +179,4 @@ func TestTokenDoesNotCacheEmptyValue(t *testing.T) {
 	}
 }
 
-// 编译期断言：FromSecret 满足 TokenSource。
 var _ TokenSource = (*FromSecret)(nil)
-
-// 保证 errors 包被用到（错误链断言留在这里，将来包 error 时用得上）。
-var _ = errors.Is

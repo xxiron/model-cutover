@@ -26,11 +26,11 @@ import (
 	"github.com/xxiron/model-cutover/api/v1alpha1"
 )
 
-// sampleDigest 是测试用的合法 digest。
-const sampleDigest = "sha256:3f9a1c0d8b2e4f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
+// testRevision 是测试用的合法 digest。
+const testRevision = "sha256:3f9a1c0d8b2e4f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
 
-// sampleSpec 返回一份最小 spec。
-func sampleSpec() *v1alpha1.ModelCutoverSpec {
+// testSpec 返回一份最小 spec。
+func testSpec() *v1alpha1.ModelCutoverSpec {
 	template := &corev1.PodTemplateSpec{
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{
@@ -45,7 +45,7 @@ func sampleSpec() *v1alpha1.ModelCutoverSpec {
 		panic(err)
 	}
 	return &v1alpha1.ModelCutoverSpec{
-		Revision: sampleDigest,
+		Revision: testRevision,
 		Template: *raw,
 		Replicas: 1,
 		Runtime: v1alpha1.RuntimeSpec{
@@ -59,28 +59,28 @@ func sampleSpec() *v1alpha1.ModelCutoverSpec {
 
 // TestEffectiveTemplateIsIdempotent 验证重复计算得到同一份模板与同一组标识。
 func TestEffectiveTemplateIsIdempotent(t *testing.T) {
-	spec := sampleSpec()
+	spec := testSpec()
 
-	first, firstNames, err := EffectiveTemplate(spec)
+	firstTemplate, firstIdentity, err := EffectiveTemplate(spec)
 	if err != nil {
 		t.Fatalf("首次计算失败: %v", err)
 	}
-	second, secondNames, err := EffectiveTemplate(spec)
+	secondTemplate, secondIdentity, err := EffectiveTemplate(spec)
 	if err != nil {
 		t.Fatalf("再次计算失败: %v", err)
 	}
 
-	if firstNames != secondNames {
-		t.Fatalf("标识不稳定：%+v != %+v", firstNames, secondNames)
+	if firstIdentity != secondIdentity {
+		t.Fatalf("标识不稳定：%+v != %+v", firstIdentity, secondIdentity)
 	}
-	if first.Labels[v1alpha1.LabelRelease] != second.Labels[v1alpha1.LabelRelease] {
+	if firstTemplate.Labels[v1alpha1.LabelRelease] != secondTemplate.Labels[v1alpha1.LabelRelease] {
 		t.Fatal("release 标签不稳定")
 	}
 }
 
 // TestStripManagedMetadataRemovesDerivedFields 验证派生字段被移除。
 func TestStripManagedMetadataRemovesDerivedFields(t *testing.T) {
-	spec := sampleSpec()
+	spec := testSpec()
 	effective, _, err := EffectiveTemplate(spec)
 	if err != nil {
 		t.Fatalf("计算有效模板失败: %v", err)
@@ -128,13 +128,13 @@ func TestStripManagedMetadataRemovesDerivedFields(t *testing.T) {
 
 // TestTemplateChangeChangesRelease 验证模板变化产生新的 release。
 func TestTemplateChangeChangesRelease(t *testing.T) {
-	spec := sampleSpec()
+	spec := testSpec()
 	_, before, err := EffectiveTemplate(spec)
 	if err != nil {
 		t.Fatalf("计算失败: %v", err)
 	}
 
-	changed := sampleSpec()
+	changed := testSpec()
 	template, err := changed.PodTemplate()
 	if err != nil {
 		t.Fatalf("解析模板失败: %v", err)
@@ -160,13 +160,13 @@ func TestTemplateChangeChangesRelease(t *testing.T) {
 
 // TestRuntimeChangeChangesRelease 验证 runtime 变化进入模板哈希，产生新的 release。
 func TestRuntimeChangeChangesRelease(t *testing.T) {
-	spec := sampleSpec()
+	spec := testSpec()
 	_, before, err := EffectiveTemplate(spec)
 	if err != nil {
 		t.Fatalf("计算失败: %v", err)
 	}
 
-	changed := sampleSpec()
+	changed := testSpec()
 	changed.Runtime.Model = "another-model"
 
 	_, after, err := EffectiveTemplate(changed)
@@ -183,13 +183,13 @@ func TestRuntimeChangeChangesRelease(t *testing.T) {
 
 // TestReplicasChangeKeepsFingerprint 验证副本数不进内容指纹。
 func TestReplicasChangeKeepsFingerprint(t *testing.T) {
-	spec := sampleSpec()
+	spec := testSpec()
 	_, before, err := EffectiveTemplate(spec)
 	if err != nil {
 		t.Fatalf("计算失败: %v", err)
 	}
 
-	scaled := sampleSpec()
+	scaled := testSpec()
 	scaled.Replicas = 3
 
 	_, after, err := EffectiveTemplate(scaled)
@@ -250,7 +250,7 @@ func TestGPUResourceName(t *testing.T) {
 
 // TestShortDigest 验证短哈希截断。
 func TestShortDigest(t *testing.T) {
-	if got := ShortDigest(sampleDigest); len(got) != ShortHashLength {
+	if got := ShortDigest(testRevision); len(got) != ShortHashLength {
 		t.Fatalf("短哈希长度应为 %d，实际 %d", ShortHashLength, len(got))
 	}
 	if got := ShortDigest("abc"); got != "abc" {

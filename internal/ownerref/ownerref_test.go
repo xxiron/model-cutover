@@ -25,13 +25,13 @@ import (
 
 // TestControlledBy 覆盖归属判断的四种情况。
 func TestControlledBy(t *testing.T) {
-	controller := true
+	isController := true
 	notController := false
 	ownerUID := types.UID("uid-owner")
 
 	references := []metav1.OwnerReference{
-		{UID: types.UID("uid-other"), Controller: &controller},
-		{UID: ownerUID, Controller: &controller},
+		{UID: types.UID("uid-other"), Controller: &isController},
+		{UID: ownerUID, Controller: &isController},
 	}
 
 	if !ControlledBy(references, ownerUID) {

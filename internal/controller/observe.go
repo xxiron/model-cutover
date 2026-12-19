@@ -173,19 +173,27 @@ func (o *Observer) Observe(ctx context.Context, cr *v1alpha1.ModelCutover) (Snap
 		snapshot.Problems = append(snapshot.Problems, *serviceProblem)
 	}
 
-	deployments, deploymentProblems, err := o.observeDeployments(ctx, cr, target.Release, target.TemplateHash)
+	activeTarget := activeTargetOf(cr.Status.Operation, target)
+	deployments, deploymentProblems, err := o.observeDeployments(ctx, cr, activeTarget.Release, activeTarget.TemplateHash)
 	if err != nil {
 		return snapshot, err
 	}
 	snapshot.Deployments = deployments
 	snapshot.Problems = append(snapshot.Problems, deploymentProblems...)
 
-	snapshot.TargetAcceptance = o.acceptForRelease(ctx, cr, target.Release, deployments, cr.Spec.Runtime)
-	if baselineRelease := baselineReleaseOf(cr.Status.Operation); baselineRelease != "" {
-		// 基线必须用快照里的旧配置验收：用户在被拒绝的发布期间改了 spec，
-		// 用新值去验收旧版本会得出错误结论。
-		baselineRuntime := baselineRuntimeOf(cr.Status.Operation, cr.Spec.Runtime)
-		snapshot.BaselineAcceptance = o.acceptForRelease(ctx, cr, baselineRelease, deployments, baselineRuntime)
+	// 只在进行中的发布阶段验收冻结的候选目标；发布期间修改 spec 不会切换验收对象，
+	// 稳态与收尾阶段也不再对线上副本重复发起生成探测。
+	if cr.Status.Operation.InFlight() && !cr.Status.Operation.Recovering() {
+		targetRuntime := targetRuntimeOf(cr.Status.Operation, cr.Spec.Runtime)
+		snapshot.TargetAcceptance = o.acceptForRelease(ctx, cr, activeTarget.Release, deployments, targetRuntime)
+	}
+	if cr.Status.Operation.Recovering() {
+		if baselineRelease := baselineReleaseOf(cr.Status.Operation); baselineRelease != "" {
+			// 基线必须用快照里的旧配置验收：用户在被拒绝的发布期间改了 spec，
+			// 用新值去验收旧版本会得出错误结论。
+			baselineRuntime := baselineRuntimeOf(cr.Status.Operation, cr.Spec.Runtime)
+			snapshot.BaselineAcceptance = o.acceptForRelease(ctx, cr, baselineRelease, deployments, baselineRuntime)
+		}
 	}
 
 	endpoints, err := o.observeEndpoints(ctx, cr, service, deployments)
@@ -317,7 +325,7 @@ func (o *Observer) acceptForRelease(
 	})
 
 	verdicts := make([]accept.Verdict, len(candidates))
-	limit := make(chan struct{}, accept.Concurrency)
+	semaphore := make(chan struct{}, accept.Concurrency)
 	var waitGroup sync.WaitGroup
 	for i := range candidates {
 		pod := candidates[i]
@@ -326,17 +334,17 @@ func (o *Observer) acceptForRelease(
 			continue
 		}
 		waitGroup.Add(1)
-		go func(index int, target workload.Pod) {
+		go func(index int, candidatePod workload.Pod) {
 			defer waitGroup.Done()
-			limit <- struct{}{}
-			defer func() { <-limit }()
+			semaphore <- struct{}{}
+			defer func() { <-semaphore }()
 
 			verdict := o.Verifier.Verify(ctx, accept.Target{
 				Namespace: cr.Namespace,
-				PodIP:     target.PodIP,
+				PodIP:     candidatePod.PodIP,
 				Port:      runtimeSpec.PortOrDefault(),
 			}, config)
-			o.evidence.put(release, target, verdict)
+			o.evidence.put(release, candidatePod, verdict)
 			verdicts[index] = verdict
 		}(i, pod)
 	}
@@ -453,6 +461,26 @@ func targetRecordOf(
 		GPUResource:  releaseIdentity.GPUResource,
 		Fingerprint:  releaseIdentity.Fingerprint,
 	}, nil
+}
+
+// activeTargetOf 返回当前需要核对漂移与验收的目标：操作未终结时优先用冻结目标。
+func activeTargetOf(operation *v1alpha1.OperationRecord, specTarget v1alpha1.TargetRecord) v1alpha1.TargetRecord {
+	if operation != nil && operation.InFlight() && operation.Target.Release != "" {
+		return operation.Target
+	}
+	return specTarget
+}
+
+// targetRuntimeOf 返回冻结目标使用的运行配置；快照为空时退回当前 spec。
+func targetRuntimeOf(operation *v1alpha1.OperationRecord, fallback v1alpha1.RuntimeSpec) v1alpha1.RuntimeSpec {
+	if operation == nil {
+		return fallback
+	}
+	snapshotRuntime := operation.Target.Runtime.AsSpec()
+	if snapshotRuntime == (v1alpha1.RuntimeSpec{}) {
+		return fallback
+	}
+	return snapshotRuntime
 }
 
 // baselineReleaseOf 返回操作基线对应的 release。

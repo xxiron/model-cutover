@@ -79,6 +79,16 @@ func (m *Metrics) observe(snapshot Snapshot, decision Decision) {
 		}
 		operationResultsTotal.WithLabelValues(string(v1alpha1.ResultRolledBack)).Inc()
 	case ActionRecordFailure:
+		if decision.Status.Operation != nil {
+			if decision.Status.Operation.StartedAt != nil {
+				elapsed := snapshot.Now.Sub(decision.Status.Operation.StartedAt.Time)
+				rolloutDurationSeconds.Observe(elapsed.Seconds())
+			}
+			if decision.Status.Operation.Recovery != nil && decision.Status.Operation.Recovery.StartedAt != nil {
+				elapsed := snapshot.Now.Sub(decision.Status.Operation.Recovery.StartedAt.Time)
+				recoveryDurationSeconds.Observe(elapsed.Seconds())
+			}
+		}
 		operationResultsTotal.WithLabelValues(string(v1alpha1.ResultFailed)).Inc()
 	}
 }

@@ -176,7 +176,7 @@ func TestVerifyRejectsMultipleModels(t *testing.T) {
 	config := testConfig()
 	config.Model = ""
 	verdict := verifier.Verify(context.Background(), testTarget(ip, port), config)
-	if verdict.Failure != FailureModelDiscovery {
+	if verdict.Failure != FailureModelDiscoveryFailed {
 		t.Fatalf("期望模型发现失败，实际 %q（%s）", verdict.Failure, verdict.Detail)
 	}
 }

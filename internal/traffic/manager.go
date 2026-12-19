@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/xxiron/model-cutover/api/v1alpha1"
+	"github.com/xxiron/model-cutover/internal/clock"
 	"github.com/xxiron/model-cutover/internal/ownerref"
 )
 
@@ -57,8 +58,8 @@ var (
 // Manager 是稳定 Service 的唯一操作入口。
 type Manager struct {
 	Client client.Client
-	// Now 是时间注入点，nil 时用 time.Now。
-	Now func() time.Time
+	// Clock 是注入的时钟，nil 时用 clock.Real{}。
+	Clock clock.Clock
 }
 
 // Validate 校验已有 Service 的归属与端口。
@@ -243,7 +244,7 @@ func (m *Manager) get(ctx context.Context, cr *v1alpha1.ModelCutover) (*corev1.S
 
 // create 造一个归本 CR 管理的稳定 Service。
 func (m *Manager) create(ctx context.Context, cr *v1alpha1.ModelCutover) (*corev1.Service, error) {
-	controller := true
+	isController := true
 	blockOwnerDeletion := true
 
 	service := &corev1.Service{
@@ -257,7 +258,7 @@ func (m *Manager) create(ctx context.Context, cr *v1alpha1.ModelCutover) (*corev
 				Kind:               "ModelCutover",
 				Name:               cr.Name,
 				UID:                cr.UID,
-				Controller:         &controller,
+				Controller:         &isController,
 				BlockOwnerDeletion: &blockOwnerDeletion,
 			}},
 		},
@@ -345,10 +346,10 @@ func serviceKey(cr *v1alpha1.ModelCutover) types.NamespacedName {
 	return types.NamespacedName{Namespace: cr.Namespace, Name: cr.Name}
 }
 
-// now 返回注入的时钟，未注入时用 time.Now。
+// now 返回注入的时钟，未注入时用 clock.Real{}。
 func (m *Manager) now() time.Time {
-	if m.Now != nil {
-		return m.Now()
+	if m.Clock != nil {
+		return m.Clock.Now()
 	}
-	return time.Now()
+	return (clock.Real{}).Now()
 }

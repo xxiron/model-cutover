@@ -297,7 +297,7 @@ func Build(request Request) *appsv1.Deployment {
 		annotations[v1alpha1.AnnotationOperationID] = request.OperationID
 	}
 
-	controller := true
+	isController := true
 	blockOwnerDeletion := true
 
 	return &appsv1.Deployment{
@@ -315,7 +315,7 @@ func Build(request Request) *appsv1.Deployment {
 				Kind:               "ModelCutover",
 				Name:               request.CRName,
 				UID:                request.OwnerUID,
-				Controller:         &controller,
+				Controller:         &isController,
 				BlockOwnerDeletion: &blockOwnerDeletion,
 			}},
 		},
@@ -358,8 +358,11 @@ func verifyContent(deployment *appsv1.Deployment, request Request) error {
 }
 
 // observePod 把 Pod 转成观察结果。
+//
+// 未出现 PodReady 条件时按未就绪处理（fail-closed）：刚创建的 Pod 在 kubelet 写入
+// PodReady 之前不能提前进入真实生成验收，否则会把启动中的瞬态判成不可达并缓存。
 func observePod(pod *corev1.Pod) Pod {
-	ready := true
+	ready := false
 	restartCount := int32(0)
 	containerID := ""
 	for _, condition := range pod.Status.Conditions {

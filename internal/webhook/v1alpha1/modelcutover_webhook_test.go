@@ -28,11 +28,11 @@ import (
 	modelcutoverv1alpha1 "github.com/xxiron/model-cutover/api/v1alpha1"
 )
 
-// validDigest 是合法的权重摘要。
-const validDigest = "sha256:3f9a1c0d8b2e4f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
+// testRevision 是合法的权重摘要。
+const testRevision = "sha256:3f9a1c0d8b2e4f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8"
 
-// validSpec 返回一份能通过校验的 spec。
-func validSpec() *modelcutoverv1alpha1.ModelCutoverSpec {
+// testSpec 返回一份能通过校验的 spec。
+func testSpec() *modelcutoverv1alpha1.ModelCutoverSpec {
 	probe := &corev1.Probe{
 		ProbeHandler: corev1.ProbeHandler{
 			HTTPGet: &corev1.HTTPGetAction{
@@ -60,7 +60,7 @@ func validSpec() *modelcutoverv1alpha1.ModelCutoverSpec {
 		panic(err)
 	}
 	return &modelcutoverv1alpha1.ModelCutoverSpec{
-		Revision:    validDigest,
+		Revision:    testRevision,
 		Template:    *raw,
 		Replicas:    1,
 		ServicePort: 8000,
@@ -77,7 +77,7 @@ func TestValidatorAcceptsValidSpec(t *testing.T) {
 	validator := &ModelCutoverValidator{}
 	cr := &modelcutoverv1alpha1.ModelCutover{
 		ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
-		Spec:       *validSpec(),
+		Spec:       *testSpec(),
 	}
 	if _, err := validator.ValidateCreate(context.Background(), cr); err != nil {
 		t.Fatalf("合法 spec 不应被拒: %v", err)
@@ -166,7 +166,7 @@ func TestValidatorRejectsInvalidSpec(t *testing.T) {
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			spec := validSpec()
+			spec := testSpec()
 			testCase.mutate(spec)
 			cr := &modelcutoverv1alpha1.ModelCutover{
 				ObjectMeta: metav1.ObjectMeta{Name: "demo", Namespace: "default"},
@@ -186,7 +186,7 @@ func TestValidatorRejectsInvalidSpec(t *testing.T) {
 
 // TestValidatorAcceptsSharedRisk 验证显式接受共享风险后放行。
 func TestValidatorAcceptsSharedRisk(t *testing.T) {
-	spec := validSpec()
+	spec := testSpec()
 	spec.GPU.Mode = modelcutoverv1alpha1.GPUModeShared
 	spec.GPU.AllowSharedRisk = true
 

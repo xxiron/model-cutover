@@ -33,19 +33,19 @@ func PodTemplateSpecOf(raw *runtime.RawExtension) (*corev1.PodTemplateSpec, erro
 	if raw == nil || len(raw.Raw) == 0 {
 		return nil, nil
 	}
-	out := &corev1.PodTemplateSpec{}
-	if err := json.Unmarshal(raw.Raw, out); err != nil {
+	template := &corev1.PodTemplateSpec{}
+	if err := json.Unmarshal(raw.Raw, template); err != nil {
 		return nil, err
 	}
-	return out, nil
+	return template, nil
 }
 
 // RawPodTemplateSpec 把 PodTemplateSpec 序列化成 RawExtension。
-func RawPodTemplateSpec(t *corev1.PodTemplateSpec) (*runtime.RawExtension, error) {
-	if t == nil {
+func RawPodTemplateSpec(template *corev1.PodTemplateSpec) (*runtime.RawExtension, error) {
+	if template == nil {
 		return nil, nil
 	}
-	encoded, err := json.Marshal(t)
+	encoded, err := json.Marshal(template)
 	if err != nil {
 		return nil, err
 	}
@@ -61,12 +61,12 @@ func (s *ModelCutoverSpec) PodTemplate() (*corev1.PodTemplateSpec, error) {
 //
 // 命名端口是 Service targetPort 与各版本运行端口之间的唯一契约：
 // 找到它就说明模板声明了稳定入口指向的端口。
-func ServingPort(t *corev1.PodTemplateSpec) (int32, bool) {
-	if t == nil {
+func ServingPort(template *corev1.PodTemplateSpec) (int32, bool) {
+	if template == nil {
 		return 0, false
 	}
-	for i := range t.Spec.Containers {
-		for _, port := range t.Spec.Containers[i].Ports {
+	for i := range template.Spec.Containers {
+		for _, port := range template.Spec.Containers[i].Ports {
 			if port.Name == ServingPortName && port.ContainerPort > 0 {
 				return port.ContainerPort, true
 			}

@@ -132,11 +132,12 @@ phase 只由 `presentation.go` 生成，不驱动业务分支。四条 condition
 | 文件 | 覆盖 |
 | --- | --- |
 | `internal/controller/decide_test.go` | 决策全部分支，表驱动，纯函数 |
+| `internal/controller/observe_test.go` | 发布期按冻结目标验收、稳态跳过多余探测 |
 | `internal/controller/status_store_test.go` | 乐观锁下的并发写入与 409 重试 |
 | `internal/controller/controller_envtest_test.go` | envtest 冒烟：受理 → 建 Service/Deployment → 归属阻断 |
 | `internal/controller/suite_test.go` | envtest 启动、假验收器、测试时钟 |
 | `internal/identity/identity_test.go` | 四类标识、规范化幂等、GPU 资源名 |
-| `internal/workload/deployment_test.go` | 创建、内容漂移、归属冲突、Pod 归属链 |
+| `internal/workload/deployment_test.go` | 创建、内容漂移、归属冲突、Pod 就绪默认状态与归属链 |
 | `internal/traffic/manager_test.go` | selector 切换、保留 selector、端口校验、端点计数 |
 | `internal/accept/accept_test.go` | 八类失败分类与成功判定 |
 | `internal/protocol/protocol_test.go` | 请求构造、错误分类、空生成判定 |
@@ -144,6 +145,7 @@ phase 只由 `presentation.go` 生成，不驱动业务分支。四条 condition
 | `internal/webhook/v1alpha1/modelcutover_webhook_test.go` | 合法与非法 spec |
 | `api/v1alpha1/runtime_test.go` | runtime 快照往返 |
 | `internal/ownerref/ownerref_test.go` | 归属判定 |
+| `internal/clock/clock_test.go` | 假时钟快进与定点设置 |
 
 跑测试：`make test`，或 Windows 上 `pwsh -File .\hack\ps1\test.ps1`（转发到 WSL 里的
 `hack/bash/test.sh`）。envtest 需要 `bin/k8s/<version>/` 下的 etcd、kube-apiserver、kubectl。

@@ -18,7 +18,7 @@ package controller
 
 import (
 	"context"
-	stderrors "errors"
+	"errors"
 	"strings"
 	"testing"
 
@@ -32,16 +32,17 @@ import (
 	"github.com/xxiron/model-cutover/api/v1alpha1"
 )
 
+// TestStatusStoreApplyCarriesOptimisticLockAndRetriesConflict 验证 status 写入携带乐观锁并在 409 冲突时经直读 Reader 重试。
 func TestStatusStoreApplyCarriesOptimisticLockAndRetriesConflict(t *testing.T) {
 	scheme := newTestScheme()
 	cr := testCR()
 	cr.ResourceVersion = "10"
 
 	var (
-		patchCalls      int
-		readerCalls     int
-		callbackResults []error
-		sawRVInPatch    bool
+		patchCalls         int
+		readerCalls        int
+		callbackResults    []error
+		sawResourceVersion bool
 	)
 
 	baseClient := fake.NewClientBuilder().
@@ -51,7 +52,7 @@ func TestStatusStoreApplyCarriesOptimisticLockAndRetriesConflict(t *testing.T) {
 		WithInterceptorFuncs(interceptor.Funcs{
 			SubResourcePatch: func(
 				ctx context.Context,
-				c client.Client,
+				apiClient client.Client,
 				subResourceName string,
 				obj client.Object,
 				patch client.Patch,
@@ -63,16 +64,16 @@ func TestStatusStoreApplyCarriesOptimisticLockAndRetriesConflict(t *testing.T) {
 					return err
 				}
 				if strings.Contains(string(data), `"resourceVersion"`) {
-					sawRVInPatch = true
+					sawResourceVersion = true
 				}
 				if patchCalls <= 2 {
 					return apierrors.NewConflict(
 						schema.GroupResource{Group: v1alpha1.GroupVersion.Group, Resource: "modelcutovers"},
 						obj.GetName(),
-						stderrors.New("simulated concurrent status update"),
+						errors.New("simulated concurrent status update"),
 					)
 				}
-				return c.Status().Patch(ctx, obj, patch, opts...)
+				return apiClient.Status().Patch(ctx, obj, patch, opts...)
 			},
 		}).
 		Build()
@@ -95,30 +96,31 @@ func TestStatusStoreApplyCarriesOptimisticLockAndRetriesConflict(t *testing.T) {
 	}
 
 	if err := store.Apply(context.Background(), key, desired); err != nil {
-		t.Fatalf("expected conflict retry to succeed, got %v", err)
+		t.Fatalf("409 冲突重试应当成功，实际失败: %v", err)
 	}
-	if !sawRVInPatch {
-		t.Fatalf("expected status patch to carry resourceVersion optimistic lock")
+	if !sawResourceVersion {
+		t.Fatal("status patch 必须携带 resourceVersion 乐观锁")
 	}
 	if patchCalls != 3 {
-		t.Fatalf("expected 3 patch attempts (2 conflicts + 1 success), got %d", patchCalls)
+		t.Fatalf("期望 3 次 patch 尝试（2 次冲突 + 1 次成功），实际 %d 次", patchCalls)
 	}
 	if readerCalls != 3 {
-		t.Fatalf("expected 3 uncached reader Get calls, got %d", readerCalls)
+		t.Fatalf("期望 3 次直读 Reader Get 调用，实际 %d 次", readerCalls)
 	}
 	if len(callbackResults) != 1 || callbackResults[0] != nil {
-		t.Fatalf("expected single nil OnWrite callback, got %v", callbackResults)
+		t.Fatalf("期望单次 nil OnWrite 回调，实际 %v", callbackResults)
 	}
 
 	stored := &v1alpha1.ModelCutover{}
 	if err := baseClient.Get(context.Background(), key, stored); err != nil {
-		t.Fatalf("read back failed: %v", err)
+		t.Fatalf("回读对象失败: %v", err)
 	}
 	if stored.Status.Phase != v1alpha1.PhaseReady || stored.Status.Reason != v1alpha1.ReasonUpToDate {
-		t.Fatalf("unexpected persisted status: %+v", stored.Status)
+		t.Fatalf("落盘 status 与期望不符: %+v", stored.Status)
 	}
 }
 
+// TestStatusStoreApplyStopsImmediatelyOnNonConflictError 验证非 409 错误立即返回、不做无效重试。
 func TestStatusStoreApplyStopsImmediatelyOnNonConflictError(t *testing.T) {
 	scheme := newTestScheme()
 	cr := testCR()
@@ -144,7 +146,7 @@ func TestStatusStoreApplyStopsImmediatelyOnNonConflictError(t *testing.T) {
 				return apierrors.NewForbidden(
 					schema.GroupResource{Group: v1alpha1.GroupVersion.Group, Resource: "modelcutovers"},
 					cr.Name,
-					stderrors.New("rbac denied"),
+					errors.New("rbac denied"),
 				)
 			},
 		}).
@@ -159,16 +161,17 @@ func TestStatusStoreApplyStopsImmediatelyOnNonConflictError(t *testing.T) {
 	key := types.NamespacedName{Namespace: cr.Namespace, Name: cr.Name}
 	err := store.Apply(context.Background(), key, v1alpha1.ModelCutoverStatus{Phase: v1alpha1.PhaseUpdating})
 	if err == nil {
-		t.Fatalf("expected error on forbidden patch")
+		t.Fatal("Forbidden 错误应当返回失败")
 	}
 	if patchCalls != 1 {
-		t.Fatalf("non-conflict error should not retry, got %d attempts", patchCalls)
+		t.Fatalf("非冲突错误不应重试，实际尝试 %d 次", patchCalls)
 	}
 	if onWriteErr == nil {
-		t.Fatalf("expected OnWrite to observe patch error")
+		t.Fatal("OnWrite 应当观察到写入失败")
 	}
 }
 
+// TestStatusStoreApplyFailsAfterExhaustingConflictRetries 验证连续 5 次 409 冲突后返回错误。
 func TestStatusStoreApplyFailsAfterExhaustingConflictRetries(t *testing.T) {
 	scheme := newTestScheme()
 	cr := testCR()
@@ -191,7 +194,7 @@ func TestStatusStoreApplyFailsAfterExhaustingConflictRetries(t *testing.T) {
 				return apierrors.NewConflict(
 					schema.GroupResource{Group: v1alpha1.GroupVersion.Group, Resource: "modelcutovers"},
 					obj.GetName(),
-					stderrors.New("persistent conflict"),
+					errors.New("persistent conflict"),
 				)
 			},
 		}).
@@ -201,21 +204,22 @@ func TestStatusStoreApplyFailsAfterExhaustingConflictRetries(t *testing.T) {
 	key := types.NamespacedName{Namespace: cr.Namespace, Name: cr.Name}
 	err := store.Apply(context.Background(), key, v1alpha1.ModelCutoverStatus{Phase: v1alpha1.PhaseUpdating})
 	if err == nil {
-		t.Fatalf("expected error after exhausting retries")
+		t.Fatal("耗尽冲突重试次数后应当返回错误")
 	}
 	if patchCalls != 5 {
-		t.Fatalf("expected 5 conflict attempts, got %d", patchCalls)
+		t.Fatalf("期望尝试 5 次，实际 %d 次", patchCalls)
 	}
 }
 
+// countingReaderClient 包装 Client 并统计直读 Get 调用次数。
 type countingReaderClient struct {
 	client.Client
 	onGet func()
 }
 
-func (c *countingReaderClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-	if c.onGet != nil {
-		c.onGet()
+func (r *countingReaderClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if r.onGet != nil {
+		r.onGet()
 	}
-	return c.Client.Get(ctx, key, obj, opts...)
+	return r.Client.Get(ctx, key, obj, opts...)
 }

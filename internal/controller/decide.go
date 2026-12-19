@@ -178,25 +178,25 @@ func decideCleanup(decision Decision, snapshot Snapshot) Decision {
 		return finish(decision, snapshot)
 	}
 
-	stale := deploymentsExcept(snapshot.Deployments, businessReleaseOf(&decision.Status))
-	if staleRelease, ok := releaseToScaleDown(stale); ok {
+	residual := deploymentsExcept(snapshot.Deployments, businessReleaseOf(&decision.Status))
+	if residualRelease, ok := releaseToScaleDown(residual); ok {
 		return finish(decision.updatingWith(
-			Action{Kind: ActionScaleDeployment, Release: staleRelease, Replicas: 0},
+			Action{Kind: ActionScaleDeployment, Release: residualRelease, Replicas: 0},
 			v1alpha1.ReasonResidualResources,
-			"cleanup: 把不再承接业务的 release "+staleRelease+" 归零",
+			"cleanup: 把不再承接业务的 release "+residualRelease+" 归零",
 		), snapshot)
 	}
-	if waitingRelease, ok := releaseWithRemainingPods(stale); ok {
+	if waitingRelease, ok := releaseWithRemainingPods(residual); ok {
 		return finish(decision.updating(
 			v1alpha1.ReasonResidualResources,
 			"cleanup: 等待 release "+waitingRelease+" 的 Pod 退出",
 		), snapshot)
 	}
-	if len(stale) > 0 {
+	if len(residual) > 0 {
 		return finish(decision.updatingWith(
-			Action{Kind: ActionDeleteDeployment, Release: stale[0].Release},
+			Action{Kind: ActionDeleteDeployment, Release: residual[0].Release},
 			v1alpha1.ReasonResidualResources,
-			"cleanup: 删除已归零的 release "+stale[0].Release,
+			"cleanup: 删除已归零的 release "+residual[0].Release,
 		), snapshot)
 	}
 
@@ -326,7 +326,8 @@ func decideRecovery(decision Decision, snapshot Snapshot) Decision {
 	if recovery.Deadline == nil || snapshot.Now.After(recovery.Deadline.Time) {
 		decision = recordFailure(decision, snapshot, operation, v1alpha1.ReasonRecoveryTimedOut,
 			"恢复预算到期，停止自动恢复")
-		decision = decision.blockedAt(v1alpha1.ReasonRecoveryTimedOut, "recovery: 预算到期")
+		decision = decision.blockedWith(Action{Kind: ActionRecordFailure},
+			v1alpha1.ReasonRecoveryTimedOut, "recovery: 预算到期")
 		decision.emitIfChanged(snapshot, v1alpha1.ReasonRecoveryTimedOut,
 			"恢复预算到期，结束自动恢复", true)
 		return finish(decision, snapshot)
@@ -345,7 +346,8 @@ func decideRecovery(decision Decision, snapshot Snapshot) Decision {
 	if !baselineUsable && operation.Strategy == v1alpha1.UpdateStrategySurge && !recovery.StopCandidate {
 		decision = recordFailure(decision, snapshot, operation, v1alpha1.ReasonRecoveryBlocked,
 			"基线已不可用，继续恢复需要停止仍在接流的候选；本次发布没有停机授权")
-		decision = decision.blockedAt(v1alpha1.ReasonRecoveryBlocked, "recovery blocked: 缺少停机授权")
+		decision = decision.blockedWith(Action{Kind: ActionRecordFailure},
+			v1alpha1.ReasonRecoveryBlocked, "recovery blocked: 缺少停机授权")
 		decision.emitIfChanged(snapshot, v1alpha1.ReasonRecoveryBlocked,
 			"恢复受阻：基线不可用且本次发布没有停机授权", true)
 		return finish(decision, snapshot)
@@ -394,7 +396,8 @@ func decideRecovery(decision Decision, snapshot Snapshot) Decision {
 	if len(snapshot.BaselineAcceptance.Failures) > 0 {
 		decision = recordFailure(decision, snapshot, operation, v1alpha1.ReasonRecoveryBlocked,
 			"基线真实生成验收失败，无法确认旧版可用")
-		decision = decision.blockedAt(v1alpha1.ReasonRecoveryBlocked, "recovery blocked: 基线验收失败")
+		decision = decision.blockedWith(Action{Kind: ActionRecordFailure},
+			v1alpha1.ReasonRecoveryBlocked, "recovery blocked: 基线验收失败")
 		decision.emitIfChanged(snapshot, v1alpha1.ReasonRecoveryBlocked,
 			"恢复受阻：基线真实生成验收失败", true)
 		return finish(decision, snapshot)
@@ -463,7 +466,8 @@ func finishWithoutBaseline(decision Decision, snapshot Snapshot) Decision {
 
 	decision = recordFailure(decision, snapshot, operation, v1alpha1.ReasonNoBaseline,
 		"首次部署失败且没有可恢复的基线")
-	decision = decision.blockedAt(v1alpha1.ReasonNoBaseline, "recovery: 首次部署失败，无基线可恢复")
+	decision = decision.blockedWith(Action{Kind: ActionRecordFailure},
+		v1alpha1.ReasonNoBaseline, "recovery: 首次部署失败，无基线可恢复")
 	decision.emitIfChanged(snapshot, v1alpha1.ReasonNoBaseline,
 		"首次部署失败：没有基线，停止自动尝试", true)
 	return finish(decision, snapshot)
@@ -472,8 +476,8 @@ func finishWithoutBaseline(decision Decision, snapshot Snapshot) Decision {
 // decideIdle 在没有进行中操作时决定受理、对齐副本或阻断。
 func decideIdle(decision Decision, snapshot Snapshot) Decision {
 	// 残留对象：不属于 stable 的 Deployment 必须清理干净再受理下一次发布。
-	if stale := deploymentsExcept(snapshot.Deployments, businessReleaseOf(&decision.Status)); len(stale) > 0 {
-		return cleanupResidual(decision, snapshot, stale)
+	if residual := deploymentsExcept(snapshot.Deployments, businessReleaseOf(&decision.Status)); len(residual) > 0 {
+		return cleanupResidual(decision, snapshot, residual)
 	}
 
 	// 最近失败的内容不自动重发：只有内容变化或新的重试标识才授权再试一次。
@@ -495,21 +499,21 @@ func decideIdle(decision Decision, snapshot Snapshot) Decision {
 }
 
 // cleanupResidual 清理已经不属于 stable 的残留 Deployment。
-func cleanupResidual(decision Decision, snapshot Snapshot, stale []DeploymentView) Decision {
-	if release, ok := releaseToScaleDown(stale); ok {
+func cleanupResidual(decision Decision, snapshot Snapshot, residual []DeploymentView) Decision {
+	if release, ok := releaseToScaleDown(residual); ok {
 		return finish(decision.updatingWith(
 			Action{Kind: ActionScaleDeployment, Release: release, Replicas: 0},
 			v1alpha1.ReasonResidualResources,
 			"idle: 归零残留 release "+release), snapshot)
 	}
-	if release, ok := releaseWithRemainingPods(stale); ok {
+	if release, ok := releaseWithRemainingPods(residual); ok {
 		return finish(decision.updating(v1alpha1.ReasonResidualResources,
 			"idle: 等待残留 release "+release+" 的 Pod 退出"), snapshot)
 	}
 	return finish(decision.updatingWith(
-		Action{Kind: ActionDeleteDeployment, Release: stale[0].Release},
+		Action{Kind: ActionDeleteDeployment, Release: residual[0].Release},
 		v1alpha1.ReasonResidualResources,
-		"idle: 删除残留 release "+stale[0].Release), snapshot)
+		"idle: 删除残留 release "+residual[0].Release), snapshot)
 }
 
 // alignReplicas 在内容不变时对齐副本规模。
@@ -727,6 +731,13 @@ func (d Decision) blockedAt(reason, explanation string) Decision {
 	d.setPhase(v1alpha1.PhaseBlocked, reason)
 	d.Explanation = explanation
 	d.RequeueAfter = steadyRequeueInterval
+	return d
+}
+
+// blockedWith 在 Blocked 阶段记录一次终态动作（如写入失败结果）。
+func (d Decision) blockedWith(action Action, reason, explanation string) Decision {
+	d = d.blockedAt(reason, explanation)
+	d.Action = action
 	return d
 }
 

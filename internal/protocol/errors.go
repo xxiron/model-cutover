@@ -29,13 +29,13 @@ type ErrorKind int
 const (
 	// ErrTransport：连接建立失败、连接被拒、DNS/TLS 错误，或连接中途断掉。
 	ErrTransport ErrorKind = iota
-	// ErrTimeout：响应超时，只加失败计数。
+	// ErrTimeout：请求在单次超时内未收到完整响应。
 	ErrTimeout
-	// ErrStatus：非 200 响应（含 5xx），只加失败计数。
+	// ErrStatus：收到非 200 响应（含 4xx 与 5xx）。
 	ErrStatus
-	// ErrResponse：200 但没有 token、解析失败、TTFT 不达标，只加失败计数。
+	// ErrResponse：请求未能构造，或 200 响应体无法按预期协议结构解析。
 	ErrResponse
-	// ErrCanceled：父上下文取消，不是被测目标的错，任何计数都不动。
+	// ErrCanceled：父上下文取消，不属于被测目标本身的故障。
 	ErrCanceled
 )
 

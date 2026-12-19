@@ -98,13 +98,13 @@ func TestBuildShapesDeployment(t *testing.T) {
 		t.Fatal("Pod 模板必须带 operation ID 注解")
 	}
 
-	var controller *metav1.OwnerReference
+	var ownerRef *metav1.OwnerReference
 	for i := range deployment.OwnerReferences {
 		if deployment.OwnerReferences[i].UID == request.OwnerUID {
-			controller = &deployment.OwnerReferences[i]
+			ownerRef = &deployment.OwnerReferences[i]
 		}
 	}
-	if controller == nil || controller.Kind != "ModelCutover" {
+	if ownerRef == nil || ownerRef.Kind != "ModelCutover" {
 		t.Fatal("Deployment 必须由 CR 作为 controller owner")
 	}
 }
@@ -156,5 +156,123 @@ func TestScaleSkipsWhenUnchanged(t *testing.T) {
 func TestDeploymentName(t *testing.T) {
 	if got := DeploymentName("demo", "abc123"); got != "demo-abc123" {
 		t.Fatalf("命名不符：%q", got)
+	}
+}
+
+// TestObservePodDefaultsToNotReadyWithoutCondition 验证缺少 PodReady 条件时按未就绪处理。
+func TestObservePodDefaultsToNotReadyWithoutCondition(t *testing.T) {
+	pendingPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "pending-0", UID: types.UID("uid-pending")},
+		Status: corev1.PodStatus{
+			PodIP: "10.0.0.2",
+			Conditions: []corev1.PodCondition{{
+				Type:   corev1.PodScheduled,
+				Status: corev1.ConditionTrue,
+			}},
+		},
+	}
+	if observed := observePod(pendingPod); observed.Ready {
+		t.Fatal("尚未写入 PodReady 条件的 Pod 不应判为就绪")
+	}
+
+	readyPod := pendingPod.DeepCopy()
+	readyPod.Status.Conditions = append(readyPod.Status.Conditions, corev1.PodCondition{
+		Type:   corev1.PodReady,
+		Status: corev1.ConditionTrue,
+	})
+	if observed := observePod(readyPod); !observed.Ready {
+		t.Fatal("PodReady=True 的 Pod 应判为就绪")
+	}
+}
+
+// TestPodsForVerifiesReplicaSetUIDChain 验证 Pod 归属按 Pod -> ReplicaSet -> Deployment UID 链核对。
+func TestPodsForVerifiesReplicaSetUIDChain(t *testing.T) {
+	request := testRequest()
+	deployment := Build(request)
+	deployment.UID = types.UID("uid-deployment")
+
+	isController := true
+	validRS := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "demo-release-a-rs",
+			Namespace: "default",
+			UID:       types.UID("uid-rs-valid"),
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: appsv1.SchemeGroupVersion.String(),
+				Kind:       "Deployment",
+				Name:       deployment.Name,
+				UID:        deployment.UID,
+				Controller: &isController,
+			}},
+		},
+	}
+	foreignRS := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "foreign-rs",
+			Namespace: "default",
+			UID:       types.UID("uid-rs-foreign"),
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: appsv1.SchemeGroupVersion.String(),
+				Kind:       "Deployment",
+				Name:       "other-deployment",
+				UID:        types.UID("uid-other-deployment"),
+				Controller: &isController,
+			}},
+		},
+	}
+
+	managedLabels := v1alpha1.ReleaseSelector(request.CRName, request.Release)
+	ownedPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "owned-pod",
+			Namespace: "default",
+			UID:       types.UID("uid-pod-owned"),
+			Labels:    managedLabels,
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: appsv1.SchemeGroupVersion.String(),
+				Kind:       "ReplicaSet",
+				Name:       validRS.Name,
+				UID:        validRS.UID,
+				Controller: &isController,
+			}},
+		},
+		Status: corev1.PodStatus{
+			Conditions: []corev1.PodCondition{{
+				Type:   corev1.PodReady,
+				Status: corev1.ConditionTrue,
+			}},
+		},
+	}
+	spoofedPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "spoofed-pod",
+			Namespace: "default",
+			UID:       types.UID("uid-pod-spoofed"),
+			Labels:    managedLabels,
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: appsv1.SchemeGroupVersion.String(),
+				Kind:       "ReplicaSet",
+				Name:       foreignRS.Name,
+				UID:        foreignRS.UID,
+				Controller: &isController,
+			}},
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(testScheme(t)).
+		WithObjects(deployment, validRS, foreignRS, ownedPod, spoofedPod).
+		Build()
+	manager := &Manager{Client: fakeClient, Reader: fakeClient}
+
+	pods, err := manager.PodsFor(context.Background(), deployment)
+	if err != nil {
+		t.Fatalf("查询受管 Pod 失败: %v", err)
+	}
+	if len(pods) != 1 || pods[0].UID != ownedPod.UID {
+		t.Fatalf("只应返回 UID 链匹配的受管 Pod，实际 %+v", pods)
+	}
+	if !pods[0].Ready {
+		t.Fatal("受管 Pod 应处于就绪状态")
 	}
 }

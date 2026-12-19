@@ -30,10 +30,9 @@ import (
 	"github.com/xxiron/model-cutover/api/v1alpha1"
 )
 
-// BuildBody 的两条路径字段名不一样，这是 OpenAI 兼容协议里最容易写错的地方：
-// chat 用 messages，completions 用 prompt。两条都要覆盖。
+// TestBuildBodyUsesPathSpecificField 验证两条推理路径分别使用 messages 与 prompt 字段。
 func TestBuildBodyUsesPathSpecificField(t *testing.T) {
-	chat, err := BuildBody(Request{
+	chatPayload, err := BuildBody(Request{
 		Path:      v1alpha1.InferencePathChatCompletions,
 		Model:     "qwen2.5-0.5b",
 		Prompt:    "hi",
@@ -43,23 +42,23 @@ func TestBuildBodyUsesPathSpecificField(t *testing.T) {
 		t.Fatalf("构造 chat 请求体失败: %v", err)
 	}
 	var chatBody map[string]any
-	if err := json.Unmarshal(chat, &chatBody); err != nil {
+	if err := json.Unmarshal(chatPayload, &chatBody); err != nil {
 		t.Fatalf("chat 请求体不是 JSON: %v", err)
 	}
 	if _, ok := chatBody["messages"]; !ok {
-		t.Fatalf("chat 请求体缺 messages: %s", chat)
+		t.Fatalf("chat 请求体缺 messages: %s", chatPayload)
 	}
 	if _, ok := chatBody["prompt"]; ok {
-		t.Fatalf("chat 请求体不该有 prompt: %s", chat)
+		t.Fatalf("chat 请求体不该有 prompt: %s", chatPayload)
 	}
 	if chatBody["stream"] != false {
-		t.Fatalf("stream 必须是 false（首字节当 TTFT 的前提）: %s", chat)
+		t.Fatalf("stream 必须是 false: %s", chatPayload)
 	}
 	if chatBody["max_tokens"] != float64(1) {
 		t.Fatalf("max_tokens = %v，应为 1", chatBody["max_tokens"])
 	}
 
-	comp, err := BuildBody(Request{
+	completionPayload, err := BuildBody(Request{
 		Path:      v1alpha1.InferencePathCompletions,
 		Model:     "qwen2.5-0.5b",
 		Prompt:    "hi",
@@ -68,21 +67,21 @@ func TestBuildBodyUsesPathSpecificField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造 completions 请求体失败: %v", err)
 	}
-	var compBody map[string]any
-	if err := json.Unmarshal(comp, &compBody); err != nil {
+	var completionBody map[string]any
+	if err := json.Unmarshal(completionPayload, &completionBody); err != nil {
 		t.Fatalf("completions 请求体不是 JSON: %v", err)
 	}
-	if _, ok := compBody["prompt"]; !ok {
-		t.Fatalf("completions 请求体缺 prompt: %s", comp)
+	if _, ok := completionBody["prompt"]; !ok {
+		t.Fatalf("completions 请求体缺 prompt: %s", completionPayload)
 	}
-	if _, ok := compBody["messages"]; ok {
-		t.Fatalf("completions 请求体不该有 messages: %s", comp)
+	if _, ok := completionBody["messages"]; ok {
+		t.Fatalf("completions 请求体不该有 messages: %s", completionPayload)
 	}
 }
 
-// HasToken 要能认出四种「有 token」的形态，否则把合法实现误判成空响应。
+// TestHasTokenAcceptsEveryTokenShape 验证四种有效生成形态都能被识别。
 func TestHasTokenAcceptsEveryTokenShape(t *testing.T) {
-	cases := []struct {
+	testCases := []struct {
 		name string
 		path string
 		body string
@@ -132,19 +131,18 @@ func TestHasTokenAcceptsEveryTokenShape(t *testing.T) {
 		},
 	}
 
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := HasToken(c.path, []byte(c.body)); got != c.want {
-				t.Fatalf("HasToken = %v，应为 %v（body=%s）", got, c.want, c.body)
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := HasToken(testCase.path, []byte(testCase.body)); got != testCase.want {
+				t.Fatalf("HasToken = %v，应为 %v（body=%s）", got, testCase.want, testCase.body)
 			}
 		})
 	}
 }
 
-// ModelIDs 只负责取列表：空列表要报错（后面无法判断），多值原样返回，
-// 「多值该用哪个」由调用方带着 spec 上下文决定。
+// TestModelIDs 验证模型列表解析：空列表与非 200 报错，多值原样返回给上层判定。
 func TestModelIDs(t *testing.T) {
-	cases := []struct {
+	testCases := []struct {
 		name    string
 		status  int
 		body    string
@@ -158,108 +156,107 @@ func TestModelIDs(t *testing.T) {
 		{name: "非 200", status: 500, body: `oops`, wantErr: true},
 	}
 
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(c.status)
-				_, _ = w.Write([]byte(c.body))
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				writer.WriteHeader(testCase.status)
+				_, _ = writer.Write([]byte(testCase.body))
 			}))
-			defer srv.Close()
+			defer server.Close()
 
-			ids, perr := ModelIDs(context.Background(), srv.Client(), srv.URL, 2*time.Second, "")
-			if c.wantErr {
-				if perr == nil {
+			ids, callErr := ModelIDs(context.Background(), server.Client(), server.URL, 2*time.Second, "")
+			if testCase.wantErr {
+				if callErr == nil {
 					t.Fatalf("应当失败，实际拿到 %v", ids)
 				}
 				return
 			}
-			if perr != nil {
-				t.Fatalf("不该失败: %v", perr)
+			if callErr != nil {
+				t.Fatalf("不该失败: %v", callErr)
 			}
-			if len(ids) != len(c.want) {
-				t.Fatalf("拿到 %v，应为 %v", ids, c.want)
+			if len(ids) != len(testCase.want) {
+				t.Fatalf("拿到 %v，应为 %v", ids, testCase.want)
 			}
 			for i := range ids {
-				if ids[i] != c.want[i] {
-					t.Fatalf("拿到 %v，应为 %v", ids, c.want)
+				if ids[i] != testCase.want[i] {
+					t.Fatalf("拿到 %v，应为 %v", ids, testCase.want)
 				}
 			}
 		})
 	}
 }
 
-// Completion 用注入的时钟算首字节延迟：假时钟每次前进 1ms，TTFT 就必须是 1ms。
-// 直接用 time.Now 的话，envtest 快进假时钟时探测口径会和用例对不上。
+// TestCompletionUsesInjectedClockForTTFT 验证首字节延迟使用注入时钟计算。
 func TestCompletionUsesInjectedClockForTTFT(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		_, _ = writer.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
 	}))
-	defer srv.Close()
+	defer server.Close()
 
-	base := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
+	current := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 	now := func() time.Time {
-		base = base.Add(time.Millisecond)
-		return base
+		current = current.Add(time.Millisecond)
+		return current
 	}
 
-	body, ttft, perr := Completion(context.Background(), srv.Client(), srv.URL, Request{
+	body, firstByteLatency, callErr := Completion(context.Background(), server.Client(), server.URL, Request{
 		Path:      v1alpha1.InferencePathChatCompletions,
 		Model:     "m1",
 		Prompt:    "hi",
 		MaxTokens: 1,
 	}, 2*time.Second, now)
-	if perr != nil {
-		t.Fatalf("请求失败: %v", perr)
+	if callErr != nil {
+		t.Fatalf("请求失败: %v", callErr)
 	}
 	if !HasToken(v1alpha1.InferencePathChatCompletions, body) {
 		t.Fatal("响应里应有 token")
 	}
-	if ttft != time.Millisecond {
-		t.Fatalf("TTFT = %v，应为 1ms（时钟是注入的）", ttft)
+	if firstByteLatency != time.Millisecond {
+		t.Fatalf("首字节延迟 = %v，应为 1ms（时钟是注入的）", firstByteLatency)
 	}
 }
 
-// 非 200 / 连接失败要分到对的类别上，调用方据此区分不可达与鉴权失败。
+// TestCompletionClassifiesFailures 验证非 200、连接失败与上下文取消分别归入对应错误分类。
 func TestCompletionClassifiesFailures(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusInternalServerError)
 	}))
-	defer srv.Close()
+	defer server.Close()
 
-	_, _, perr := Completion(context.Background(), srv.Client(), srv.URL, Request{
+	_, _, callErr := Completion(context.Background(), server.Client(), server.URL, Request{
 		Path:      v1alpha1.InferencePathChatCompletions,
 		Model:     "m1",
 		Prompt:    "hi",
 		MaxTokens: 1,
 	}, 2*time.Second, nil)
-	if perr == nil || perr.Kind != ErrStatus {
-		t.Fatalf("5xx 应归为 ErrStatus，实际 %+v", perr)
+	if callErr == nil || callErr.Kind != ErrStatus {
+		t.Fatalf("5xx 应归为 ErrStatus，实际 %+v", callErr)
 	}
 
 	// 关掉的端口：连接被拒，归传输层。
-	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	addr := closed.URL
-	closed.Close()
+	closedServer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closedServer.URL
+	closedServer.Close()
 
-	_, _, perr = Completion(context.Background(), http.DefaultClient, addr, Request{
+	_, _, callErr = Completion(context.Background(), http.DefaultClient, closedURL, Request{
 		Path: v1alpha1.InferencePathChatCompletions, Model: "m1", Prompt: "hi", MaxTokens: 1,
 	}, time.Second, nil)
-	if perr == nil || perr.Kind != ErrTransport {
-		t.Fatalf("连不上应归为 ErrTransport，实际 %+v", perr)
+	if callErr == nil || callErr.Kind != ErrTransport {
+		t.Fatalf("连不上应归为 ErrTransport，实际 %+v", callErr)
 	}
 
 	// 已取消的父上下文：什么都不算。
-	cctx, cancel := context.WithCancel(context.Background())
+	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, perr = Completion(cctx, srv.Client(), srv.URL, Request{
+	_, _, callErr = Completion(canceledCtx, server.Client(), server.URL, Request{
 		Path: v1alpha1.InferencePathChatCompletions, Model: "m1", Prompt: "hi", MaxTokens: 1,
 	}, 2*time.Second, nil)
-	if perr == nil || perr.Kind != ErrCanceled {
-		t.Fatalf("取消应归为 ErrCanceled，实际 %+v", perr)
+	if callErr == nil || callErr.Kind != ErrCanceled {
+		t.Fatalf("取消应归为 ErrCanceled，实际 %+v", callErr)
 	}
 }
 
-// 协议层的职责边界：只有本包可以出现 OpenAI 协议的字面量。
+// TestOnlyProtocolPackageKnowsOpenAILiterals 验证只有本包可以出现 OpenAI 协议字面量。
 //
 // 这条断言是「适配层没被绕过」的机械化检查：accept / controller 里再出现
 // /v1/chat/completions 或 choices 解析，就说明有人又写了一份协议实现，
@@ -268,32 +265,32 @@ func TestOnlyProtocolPackageKnowsOpenAILiterals(t *testing.T) {
 	root := filepath.Join("..", "..", "internal")
 	// 只查带引号的字面量：注释里提到路径不算越界，真正会犯的错是新写一份
 	// URL 拼接或 JSON 字段解析。
-	forbidden := []string{
+	forbiddenLiterals := []string{
 		`"/v1/chat/completions"`,
 		`"/v1/completions"`,
 		`"/v1/models"`,
 		`"choices"`,
 		`"max_tokens"`,
 	}
-	siblings := []string{"accept", "controller", "traffic", "workload", "webhook", "identity"}
+	siblingPackages := []string{"accept", "controller", "traffic", "workload", "webhook", "identity"}
 
-	for _, pkg := range siblings {
+	for _, pkg := range siblingPackages {
 		dir := filepath.Join(root, pkg)
-		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
-				return err
+		err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
+				return walkErr
 			}
 			if strings.HasSuffix(path, "_test.go") {
 				return nil
 			}
-			body, rerr := os.ReadFile(path)
-			if rerr != nil {
-				return rerr
+			body, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
 			}
 			text := string(body)
-			for _, f := range forbidden {
-				if strings.Contains(text, f) {
-					t.Errorf("%s 里出现了协议字面量 %q，应改为调用 internal/protocol", path, f)
+			for _, literal := range forbiddenLiterals {
+				if strings.Contains(text, literal) {
+					t.Errorf("%s 里出现了协议字面量 %q，应改为调用 internal/protocol", path, literal)
 				}
 			}
 			return nil
@@ -304,30 +301,29 @@ func TestOnlyProtocolPackageKnowsOpenAILiterals(t *testing.T) {
 	}
 }
 
-// 凭据只进 Authorization 头，不进请求体、不进错误信息、不进 fmt 输出
-// （方案 3.2：不把凭据写入 status 或日志）。
+// TestAuthTokenGoesOnlyInHeader 验证凭据只进入 Authorization 头，不泄漏到请求体或序列化结果中。
 func TestAuthTokenGoesOnlyInHeader(t *testing.T) {
 	const token = "s3cret-token"
 
 	var gotAuth, gotBody string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotAuth = r.Header.Get("Authorization")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, httpReq *http.Request) {
+		gotAuth = httpReq.Header.Get("Authorization")
 		buf := make([]byte, 512)
-		n, _ := r.Body.Read(buf)
+		n, _ := httpReq.Body.Read(buf)
 		gotBody = string(buf[:n])
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+		_, _ = writer.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
 	}))
-	defer srv.Close()
+	defer server.Close()
 
-	req := Request{
+	request := Request{
 		Path:      v1alpha1.InferencePathChatCompletions,
 		Model:     "m1",
 		Prompt:    "hi",
 		MaxTokens: 1,
 		AuthToken: token,
 	}
-	if _, _, perr := Completion(context.Background(), srv.Client(), srv.URL, req, 2*time.Second, nil); perr != nil {
-		t.Fatalf("请求失败: %v", perr)
+	if _, _, callErr := Completion(context.Background(), server.Client(), server.URL, request, 2*time.Second, nil); callErr != nil {
+		t.Fatalf("请求失败: %v", callErr)
 	}
 
 	if gotAuth != "Bearer "+token {
@@ -338,7 +334,7 @@ func TestAuthTokenGoesOnlyInHeader(t *testing.T) {
 	}
 
 	// Request 带 `json:"-"`，序列化时不能带出凭据。
-	raw, err := json.Marshal(req)
+	raw, err := json.Marshal(request)
 	if err != nil {
 		t.Fatalf("序列化 Request 失败: %v", err)
 	}
@@ -347,9 +343,9 @@ func TestAuthTokenGoesOnlyInHeader(t *testing.T) {
 	}
 
 	// 空 token 不发 Authorization 头：部分网关见到空头直接 401。
-	req.AuthToken = ""
-	if _, _, perr := Completion(context.Background(), srv.Client(), srv.URL, req, 2*time.Second, nil); perr != nil {
-		t.Fatalf("无鉴权请求失败: %v", perr)
+	request.AuthToken = ""
+	if _, _, callErr := Completion(context.Background(), server.Client(), server.URL, request, 2*time.Second, nil); callErr != nil {
+		t.Fatalf("无鉴权请求失败: %v", callErr)
 	}
 	if gotAuth != "" {
 		t.Fatalf("空 token 时不该发 Authorization，实际 %q", gotAuth)
