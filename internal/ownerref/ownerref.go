@@ -24,7 +24,21 @@ package ownerref
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/xxiron/model-cutover/api/v1alpha1"
 )
+
+// ControllerRef 构造指向本 ModelCutover 的 controller OwnerReference。
+func ControllerRef(crName string, ownerUID types.UID) metav1.OwnerReference {
+	return metav1.OwnerReference{
+		APIVersion:         v1alpha1.GroupVersion.String(),
+		Kind:               "ModelCutover",
+		Name:               crName,
+		UID:                ownerUID,
+		Controller:         new(true),
+		BlockOwnerDeletion: new(true),
+	}
+}
 
 // ControlledBy 判断 references 里是否有 controller=本 CR UID 的引用。
 //

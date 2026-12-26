@@ -71,10 +71,12 @@ func (s *StatusStore) Apply(
 	var lastErr error
 	for attempt := range maxAttempts {
 		if attempt > 0 {
+			timer := time.NewTimer(conflictBackoff(attempt))
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return fmt.Errorf("status: %w", ctx.Err())
-			case <-time.After(conflictBackoff(attempt)):
+			case <-timer.C:
 			}
 		}
 
@@ -108,7 +110,6 @@ func (s *StatusStore) notifyWrite(err error) {
 	}
 }
 
-// reader 返回重读用的 client。
 func (s *StatusStore) reader() client.Reader {
 	if s.Reader != nil {
 		return s.Reader

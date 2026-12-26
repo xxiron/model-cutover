@@ -60,12 +60,12 @@ func (s RuntimeSpec) ProtocolOrDefault() string {
 	return s.Protocol
 }
 
-// PathOrDefault 返回验收使用的推理路径。
+// PathOrDefault 把空值折成默认推理路径；非空值原样返回，由准入校验检查合法性。
 func (s RuntimeSpec) PathOrDefault() string {
-	if s.Path == InferencePathCompletions {
-		return InferencePathCompletions
+	if strings.TrimSpace(s.Path) == "" {
+		return InferencePathChatCompletions
 	}
-	return InferencePathChatCompletions
+	return s.Path
 }
 
 // PortOrDefault 返回容器内推理端口。
@@ -76,28 +76,19 @@ func (s RuntimeSpec) PortOrDefault() int32 {
 	return DefaultRuntimePort
 }
 
-// RuntimeSnapshot 保存发布时生效的运行配置。
+// RuntimeSnapshot 保存发布时生效的运行配置（字段含义同 RuntimeSpec）。
 //
 // 恢复时必须用快照里的这份，不用当时的 spec：用户在被拒绝的发布期间改了 spec，
 // 恢复不该跟着用新值。
 type RuntimeSnapshot struct {
-	// Protocol 是发布时使用的协议。
 	// +optional
 	Protocol string `json:"protocol,omitempty"`
-
-	// Model 是发布时使用的模型 id。留空表示由验收时发现。
 	// +optional
 	Model string `json:"model,omitempty"`
-
-	// Path 是发布时使用的推理路径。
 	// +optional
 	Path string `json:"path,omitempty"`
-
-	// Port 是发布时使用的容器内推理端口。
 	// +optional
 	Port int32 `json:"port,omitempty"`
-
-	// AuthSecretRef 是发布时使用的凭据引用。
 	// +optional
 	AuthSecretRef string `json:"authSecretRef,omitempty"`
 }

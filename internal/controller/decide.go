@@ -179,25 +179,8 @@ func decideCleanup(decision Decision, snapshot Snapshot) Decision {
 	}
 
 	residual := deploymentsExcept(snapshot.Deployments, businessReleaseOf(&decision.Status))
-	if residualRelease, ok := releaseToScaleDown(residual); ok {
-		return finish(decision.updatingWith(
-			Action{Kind: ActionScaleDeployment, Release: residualRelease, Replicas: 0},
-			v1alpha1.ReasonResidualResources,
-			"cleanup: 把不再承接业务的 release "+residualRelease+" 归零",
-		), snapshot)
-	}
-	if waitingRelease, ok := releaseWithRemainingPods(residual); ok {
-		return finish(decision.updating(
-			v1alpha1.ReasonResidualResources,
-			"cleanup: 等待 release "+waitingRelease+" 的 Pod 退出",
-		), snapshot)
-	}
 	if len(residual) > 0 {
-		return finish(decision.updatingWith(
-			Action{Kind: ActionDeleteDeployment, Release: residual[0].Release},
-			v1alpha1.ReasonResidualResources,
-			"cleanup: 删除已归零的 release "+residual[0].Release,
-		), snapshot)
+		return cleanupStep(decision, snapshot, residual, "cleanup")
 	}
 
 	// 收尾完成：释放 operation，结果早已写在 lastAttempt 里。
@@ -477,7 +460,7 @@ func finishWithoutBaseline(decision Decision, snapshot Snapshot) Decision {
 func decideIdle(decision Decision, snapshot Snapshot) Decision {
 	// 残留对象：不属于 stable 的 Deployment 必须清理干净再受理下一次发布。
 	if residual := deploymentsExcept(snapshot.Deployments, businessReleaseOf(&decision.Status)); len(residual) > 0 {
-		return cleanupResidual(decision, snapshot, residual)
+		return cleanupStep(decision, snapshot, residual, "idle")
 	}
 
 	// 最近失败的内容不自动重发：只有内容变化或新的重试标识才授权再试一次。
@@ -498,22 +481,22 @@ func decideIdle(decision Decision, snapshot Snapshot) Decision {
 	return acceptOperation(decision, snapshot)
 }
 
-// cleanupResidual 清理已经不属于 stable 的残留 Deployment。
-func cleanupResidual(decision Decision, snapshot Snapshot, residual []DeploymentView) Decision {
+// cleanupStep 对不再承接业务的残留 Deployment 执行一步「归零 → 等 Pod 退出 → 删除」。
+func cleanupStep(decision Decision, snapshot Snapshot, residual []DeploymentView, stage string) Decision {
 	if release, ok := releaseToScaleDown(residual); ok {
 		return finish(decision.updatingWith(
 			Action{Kind: ActionScaleDeployment, Release: release, Replicas: 0},
 			v1alpha1.ReasonResidualResources,
-			"idle: 归零残留 release "+release), snapshot)
+			stage+": 归零残留 release "+release), snapshot)
 	}
 	if release, ok := releaseWithRemainingPods(residual); ok {
 		return finish(decision.updating(v1alpha1.ReasonResidualResources,
-			"idle: 等待残留 release "+release+" 的 Pod 退出"), snapshot)
+			stage+": 等待残留 release "+release+" 的 Pod 退出"), snapshot)
 	}
 	return finish(decision.updatingWith(
 		Action{Kind: ActionDeleteDeployment, Release: residual[0].Release},
 		v1alpha1.ReasonResidualResources,
-		"idle: 删除残留 release "+residual[0].Release), snapshot)
+		stage+": 删除已归零的 release "+residual[0].Release), snapshot)
 }
 
 // alignReplicas 在内容不变时对齐副本规模。
@@ -823,7 +806,6 @@ func (s Snapshot) cleanupDeadline() time.Time {
 	return s.Now.Add(s.CR.Spec.TimeBudget.CleanupDuration())
 }
 
-// timePtr 把时刻转成 metav1.Time 指针。
 func timePtr(t time.Time) *metav1.Time {
 	value := metav1.NewTime(t)
 	return &value

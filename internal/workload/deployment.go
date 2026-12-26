@@ -79,7 +79,6 @@ type Manager struct {
 	Reader client.Reader
 }
 
-// reader 返回直读用的 client。
 func (m *Manager) reader() client.Reader {
 	if m.Reader != nil {
 		return m.Reader
@@ -268,10 +267,6 @@ func (m *Manager) ownedByDeployment(
 // selector 在一个 release 内固定：权重、镜像、参数或 runtime 改变时会创建新的 release，
 // 因此不需要原地改模板。
 func Build(request Request) *appsv1.Deployment {
-	replicas := request.Replicas
-	progressDeadline := deploymentProgressDeadlineSeconds
-	maxUnavailable := intstr.FromInt32(0)
-	maxSurge := intstr.FromInt32(1)
 	revisionShort := identity.ShortDigest(request.RevisionDigest)
 
 	template := request.PodTemplate.DeepCopy()
@@ -297,9 +292,6 @@ func Build(request Request) *appsv1.Deployment {
 		annotations[v1alpha1.AnnotationOperationID] = request.OperationID
 	}
 
-	isController := true
-	blockOwnerDeletion := true
-
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      DeploymentName(request.CRName, request.Release),
@@ -309,18 +301,11 @@ func Build(request Request) *appsv1.Deployment {
 				v1alpha1.LabelRelease:  request.Release,
 				v1alpha1.LabelRevision: revisionShort,
 			},
-			Annotations: annotations,
-			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion:         v1alpha1.GroupVersion.String(),
-				Kind:               "ModelCutover",
-				Name:               request.CRName,
-				UID:                request.OwnerUID,
-				Controller:         &isController,
-				BlockOwnerDeletion: &blockOwnerDeletion,
-			}},
+			Annotations:     annotations,
+			OwnerReferences: []metav1.OwnerReference{ownerref.ControllerRef(request.CRName, request.OwnerUID)},
 		},
 		Spec: appsv1.DeploymentSpec{
-			Replicas: &replicas,
+			Replicas: new(request.Replicas),
 			Selector: &metav1.LabelSelector{
 				MatchLabels: v1alpha1.ReleaseSelector(request.CRName, request.Release),
 			},
@@ -328,11 +313,11 @@ func Build(request Request) *appsv1.Deployment {
 			Strategy: appsv1.DeploymentStrategy{
 				Type: appsv1.RollingUpdateDeploymentStrategyType,
 				RollingUpdate: &appsv1.RollingUpdateDeployment{
-					MaxUnavailable: &maxUnavailable,
-					MaxSurge:       &maxSurge,
+					MaxUnavailable: new(intstr.FromInt32(0)),
+					MaxSurge:       new(intstr.FromInt32(1)),
 				},
 			},
-			ProgressDeadlineSeconds: &progressDeadline,
+			ProgressDeadlineSeconds: new(deploymentProgressDeadlineSeconds),
 		},
 	}
 }

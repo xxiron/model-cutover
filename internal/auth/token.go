@@ -77,7 +77,7 @@ func (s *FromSecret) Token(ctx context.Context, namespace, secretName string) (s
 	}
 
 	key := types.NamespacedName{Namespace: namespace, Name: secretName}
-	now := s.now()
+	now := clock.Now(s.Clock)
 
 	s.mutex.Lock()
 	if cached, ok := s.cache[key]; ok && now.Sub(cached.cachedAt) < s.ttl() {
@@ -114,11 +114,4 @@ func (s *FromSecret) ttl() time.Duration {
 		return DefaultTTL
 	}
 	return s.TTL
-}
-
-func (s *FromSecret) now() time.Time {
-	if s.Clock != nil {
-		return s.Clock.Now()
-	}
-	return (clock.Real{}).Now()
 }

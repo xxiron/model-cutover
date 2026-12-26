@@ -14,10 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package traffic 管理稳定 Service：创建、归属与端口校验、selector 切换、端点计数。
-//
-// Service 的地址、ClusterIP 与对外端口不随模型版本改变；只有 selector 的 release
-// 取值在切流时变化。targetPort 固定使用命名端口 http，因此各版本运行端口可以不同。
 package traffic
 
 import (
@@ -147,10 +143,10 @@ func (m *Manager) SwitchTo(
 		if persistedSwitchedAt != nil {
 			return persistedSwitchedAt.Time, nil
 		}
-		return m.now(), nil
+		return clock.Now(m.Clock), nil
 	}
 
-	switchedAt := m.now()
+	switchedAt := clock.Now(m.Clock)
 	if err := m.writeSelector(ctx, service, release); err != nil {
 		return time.Time{}, err
 	}
@@ -244,23 +240,13 @@ func (m *Manager) get(ctx context.Context, cr *v1alpha1.ModelCutover) (*corev1.S
 
 // create 造一个归本 CR 管理的稳定 Service。
 func (m *Manager) create(ctx context.Context, cr *v1alpha1.ModelCutover) (*corev1.Service, error) {
-	isController := true
-	blockOwnerDeletion := true
-
 	service := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      cr.Name,
 			Namespace: cr.Namespace,
 			// 受管标签让 `kubectl get svc -l model-cutover/name=<cr>` 能一起看到入口。
-			Labels: map[string]string{v1alpha1.LabelName: cr.Name},
-			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion:         v1alpha1.GroupVersion.String(),
-				Kind:               "ModelCutover",
-				Name:               cr.Name,
-				UID:                cr.UID,
-				Controller:         &isController,
-				BlockOwnerDeletion: &blockOwnerDeletion,
-			}},
+			Labels:          map[string]string{v1alpha1.LabelName: cr.Name},
+			OwnerReferences: []metav1.OwnerReference{ownerref.ControllerRef(cr.Name, cr.UID)},
 		},
 		Spec: corev1.ServiceSpec{
 			Type: corev1.ServiceTypeClusterIP,
@@ -344,12 +330,4 @@ func endpointHasIPv4(endpoint discoveryv1.Endpoint) bool {
 // serviceKey 返回稳定 Service 的对象键：与 CR 同名同 namespace。
 func serviceKey(cr *v1alpha1.ModelCutover) types.NamespacedName {
 	return types.NamespacedName{Namespace: cr.Namespace, Name: cr.Name}
-}
-
-// now 返回注入的时钟，未注入时用 clock.Real{}。
-func (m *Manager) now() time.Time {
-	if m.Clock != nil {
-		return m.Clock.Now()
-	}
-	return (clock.Real{}).Now()
 }

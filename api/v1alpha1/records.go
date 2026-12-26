@@ -139,11 +139,9 @@ type OperationRecord struct {
 	// +optional
 	Result OperationResult `json:"result,omitempty"`
 
-	// ResultReason 是结果原因。
 	// +optional
 	ResultReason string `json:"resultReason,omitempty"`
 
-	// FinishedAt 是结果确定时刻。
 	// +optional
 	FinishedAt *metav1.Time `json:"finishedAt,omitempty"`
 

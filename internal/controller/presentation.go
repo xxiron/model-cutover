@@ -120,11 +120,11 @@ func setConditions(status *v1alpha1.ModelCutoverStatus, snapshot Snapshot) {
 		snapshot.Endpoints.TargetEndpoints > 0 &&
 		snapshot.Endpoints.ForeignEndpoints == 0
 	setCondition(status, v1alpha1.ConditionAvailable, available,
-		reasonIf(available, "EndpointsReady", "EndpointsNotReady"),
-		messageIf(available, "稳定入口当前有可接流的端点", "稳定入口当前没有可接流的端点"))
+		selectString(available, v1alpha1.ReasonEndpointsReady, v1alpha1.ReasonEndpointsNotReady),
+		selectString(available, "稳定入口当前有可接流的端点", "稳定入口当前没有可接流的端点"))
 
 	rolloutStatus := metav1.ConditionUnknown
-	rolloutReason := "NoAttempt"
+	rolloutReason := v1alpha1.ReasonNoAttempt
 	if status.LastAttempt != nil && status.LastAttempt.Result != "" {
 		rolloutReason = string(status.LastAttempt.Result)
 		rolloutStatus = metav1.ConditionFalse
@@ -138,13 +138,13 @@ func setConditions(status *v1alpha1.ModelCutoverStatus, snapshot Snapshot) {
 	recoveryBlocked := status.Reason == v1alpha1.ReasonRecoveryBlocked ||
 		status.Reason == v1alpha1.ReasonRecoveryTimedOut
 	setCondition(status, v1alpha1.ConditionRecoveryBlocked, recoveryBlocked,
-		reasonIf(recoveryBlocked, status.Reason, "RecoveryNotBlocked"),
-		messageIf(recoveryBlocked, "自动恢复未能完成，需要人工处理", "自动恢复没有受阻"))
+		selectString(recoveryBlocked, status.Reason, v1alpha1.ReasonRecoveryNotBlocked),
+		selectString(recoveryBlocked, "自动恢复未能完成，需要人工处理", "自动恢复没有受阻"))
 
 	cleanupBlocked := status.Operation != nil && status.Operation.CleanupBlocked
 	setCondition(status, v1alpha1.ConditionCleanupBlocked, cleanupBlocked,
-		reasonIf(cleanupBlocked, v1alpha1.ReasonCleanupBlocked, "CleanupNotBlocked"),
-		messageIf(cleanupBlocked, "残留资源清理已到期，控制器不再主动重试", "没有受阻的清理"))
+		selectString(cleanupBlocked, v1alpha1.ReasonCleanupBlocked, v1alpha1.ReasonCleanupNotBlocked),
+		selectString(cleanupBlocked, "残留资源清理已到期，控制器不再主动重试", "没有受阻的清理"))
 }
 
 // setCondition 写入一条布尔条件，状态变化时才更新 LastTransitionTime。
@@ -177,18 +177,9 @@ func setConditionStatus(
 	})
 }
 
-// reasonIf 按条件值返回两个 reason 之一。
-func reasonIf(ok bool, trueReason, falseReason string) string {
+func selectString(ok bool, whenTrue, whenFalse string) string {
 	if ok {
-		return trueReason
+		return whenTrue
 	}
-	return falseReason
-}
-
-// messageIf 按条件值返回两条消息之一。
-func messageIf(ok bool, trueMessage, falseMessage string) string {
-	if ok {
-		return trueMessage
-	}
-	return falseMessage
+	return whenFalse
 }

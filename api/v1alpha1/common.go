@@ -98,6 +98,13 @@ const (
 	ReasonUpToDate             = "UpToDate"
 	ReasonReplicasPending      = "ReplicasPending"
 	ReasonInvalidConfiguration = "InvalidConfiguration"
+
+	// Condition 专用原因。
+	ReasonEndpointsReady     = "EndpointsReady"
+	ReasonEndpointsNotReady  = "EndpointsNotReady"
+	ReasonNoAttempt          = "NoAttempt"
+	ReasonRecoveryNotBlocked = "RecoveryNotBlocked"
+	ReasonCleanupNotBlocked  = "CleanupNotBlocked"
 )
 
 // Condition 类型闭集，分别展示入口可用性、发布结果、恢复受阻和残留资源。

@@ -18,23 +18,22 @@ package identity
 
 import (
 	"encoding/json"
-	"reflect"
 )
 
 // canonicalJSON 把 JSON 值重新编码成确定性的字节序列。
 //
 // 为什么不能直接 sha256(json.Marshal(template))：
-//   - nil 切片编码成 null、空切片编码成 []，两者语义相同却产出不同字节；
-//   - 嵌套 map 的编码顺序虽然由 encoding/json 保证排序，但 nil/empty 差异不会被抹平。
+//   - nil 切片编码成 null、空切片编码成 []，两者在 PodTemplateSpec 中语义相同却产出不同字节；
+//   - 空 map 与缺失字段同理。
 //
-// 这里先把 nil 归一成「没写」，再交给 encoding/json 编码，同一份逻辑结构只剩一种表示。
+// 这里递归丢弃 nil 与空容器，再交给 encoding/json 按键排序编码，同一份逻辑结构只剩一种表示。
 func canonicalJSON(value any) ([]byte, error) {
 	return json.Marshal(normalizeValue(value))
 }
 
-// normalizeValue 递归丢弃 nil 与 nil 容器。
+// normalizeValue 递归丢弃 nil 与空容器（空 map、空 slice）。
 //
-// 只处理 nil：空字符串、0、false 是用户显式写的值，和没写在语义上可能不同
+// 不丢弃空字符串、0、false：这些是用户显式写的值，和没写在语义上可能不同
 // （比如 replicas: 0），不能当成缺失。
 func normalizeValue(value any) any {
 	switch typed := value.(type) {
@@ -42,7 +41,7 @@ func normalizeValue(value any) any {
 		normalized := make(map[string]any, len(typed))
 		for key, item := range typed {
 			converted := normalizeValue(item)
-			if isMissing(converted) {
+			if isEmptyValue(converted) {
 				continue
 			}
 			normalized[key] = converted
@@ -59,15 +58,14 @@ func normalizeValue(value any) any {
 	}
 }
 
-// isMissing 判断规范化后的值是否应被当作「没写」。
-func isMissing(value any) bool {
-	if value == nil {
+func isEmptyValue(value any) bool {
+	switch typed := value.(type) {
+	case nil:
 		return true
-	}
-	kind := reflect.ValueOf(value).Kind()
-	switch kind {
-	case reflect.Map, reflect.Slice:
-		return reflect.ValueOf(value).IsNil()
+	case map[string]any:
+		return len(typed) == 0
+	case []any:
+		return len(typed) == 0
 	default:
 		return false
 	}

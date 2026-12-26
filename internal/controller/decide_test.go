@@ -97,7 +97,7 @@ func testCR() *v1alpha1.ModelCutover {
 				RolloutSeconds:     1800,
 				RecoverySeconds:    900,
 				CleanupSeconds:     300,
-				PropagationSeconds: 10,
+				PropagationSeconds: new(int32(10)),
 			},
 		},
 	}

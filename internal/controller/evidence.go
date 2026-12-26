@@ -30,6 +30,7 @@ import (
 // 它只活在内存里：控制器重启后重新验收，不为几条短请求建设持久化进度库。
 // 结论绑定 Pod UID、容器 ID 与重启次数，任意一项变化即作废旧结论。
 type acceptanceEvidence struct {
+	crUID        types.UID
 	release      string
 	containerID  string
 	restartCount int32
@@ -68,7 +69,7 @@ func (c *acceptanceCache) get(release string, pod workload.Pod) (accept.Verdict,
 //
 // 「Pod 还没有 IP」是瞬时状态，不缓存：缓存会让下一轮继续用旧结论，
 // 而 Pod 可能已经有 IP 了。
-func (c *acceptanceCache) put(release string, pod workload.Pod, verdict accept.Verdict) {
+func (c *acceptanceCache) put(crUID types.UID, release string, pod workload.Pod, verdict accept.Verdict) {
 	if verdict.Failure == accept.FailurePodIPMissing {
 		return
 	}
@@ -76,6 +77,7 @@ func (c *acceptanceCache) put(release string, pod workload.Pod, verdict accept.V
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	c.entries[pod.UID] = acceptanceEvidence{
+		crUID:        crUID,
 		release:      release,
 		containerID:  pod.ContainerID,
 		restartCount: pod.RestartCount,
@@ -83,8 +85,9 @@ func (c *acceptanceCache) put(release string, pod workload.Pod, verdict accept.V
 	}
 }
 
-// prune 丢弃已经不在现场的 Pod 证据，避免缓存随发布次数无限增长。
-func (c *acceptanceCache) prune(deployments []DeploymentView) {
+// prune 丢弃当前 CR 下已经不在现场的 Pod 证据，避免缓存随发布次数无限增长，
+// 同时不影响同一控制器管理的其他 ModelCutover CR 的缓存条目。
+func (c *acceptanceCache) prune(crUID types.UID, deployments []DeploymentView) {
 	alive := map[types.UID]struct{}{}
 	for _, deployment := range deployments {
 		for _, pod := range deployment.Pods {
@@ -94,7 +97,10 @@ func (c *acceptanceCache) prune(deployments []DeploymentView) {
 
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
-	for uid := range c.entries {
+	for uid, evidence := range c.entries {
+		if evidence.crUID != crUID {
+			continue
+		}
 		if _, ok := alive[uid]; !ok {
 			delete(c.entries, uid)
 		}

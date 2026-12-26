@@ -14,10 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package v1alpha1 提供 ModelCutover 的准入校验。
-//
-// 只做「明确错误」的校验：字段格式、模板与稳定入口的契约、共享 GPU 的显式风险许可。
-// 不做调度仿真，也不替代 webhook 之外的运行时校验。
 package v1alpha1
 
 import (
@@ -27,6 +23,8 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -63,7 +61,7 @@ func (v *ModelCutoverValidator) ValidateCreate(
 	modelCutover *modelcutoverv1alpha1.ModelCutover,
 ) (admission.Warnings, error) {
 	webhookLog.V(1).Info("Validated ModelCutover creation", "name", modelCutover.GetName())
-	return nil, validateSpec(&modelCutover.Spec)
+	return nil, validateModelCutover(modelCutover)
 }
 
 // ValidateUpdate 实现 admission.Validator。
@@ -73,7 +71,7 @@ func (v *ModelCutoverValidator) ValidateUpdate(
 	newCutover *modelcutoverv1alpha1.ModelCutover,
 ) (admission.Warnings, error) {
 	webhookLog.V(1).Info("Validated ModelCutover update", "name", newCutover.GetName())
-	return nil, validateSpec(&newCutover.Spec)
+	return nil, validateModelCutover(newCutover)
 }
 
 // ValidateDelete 实现 admission.Validator。删除不做拦截。
@@ -84,136 +82,192 @@ func (v *ModelCutoverValidator) ValidateDelete(
 	return nil, nil
 }
 
-// validateSpec 校验 spec 的明确错误。
-func validateSpec(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
+// validateModelCutover 聚合校验 spec 的全部明确错误，按 K8s 约定返回 Invalid StatusError。
+func validateModelCutover(cr *modelcutoverv1alpha1.ModelCutover) error {
+	spec := &cr.Spec
+	specPath := field.NewPath("spec")
+	var allErrs field.ErrorList
+
 	revision := strings.TrimSpace(spec.Revision)
-	if revision == "" {
-		return fmt.Errorf("spec.revision 必填：需要模型权重的不可变内容摘要")
-	}
-	if !digestPattern.MatchString(revision) {
-		return fmt.Errorf("spec.revision=%q 不是合法的 digest；只接受 sha256:<64 位小写十六进制>，不接受 tag", revision)
+	switch {
+	case revision == "":
+		allErrs = append(allErrs, field.Required(specPath.Child("revision"), "需要模型权重的不可变内容摘要"))
+	case !digestPattern.MatchString(revision):
+		allErrs = append(allErrs, field.Invalid(specPath.Child("revision"), revision,
+			"不是合法的 digest；只接受 sha256:<64 位小写十六进制>，不接受 tag"))
 	}
 
 	if spec.Replicas < 1 {
-		return fmt.Errorf("spec.replicas=%d 必须至少为 1", spec.Replicas)
+		allErrs = append(allErrs, field.Invalid(specPath.Child("replicas"), spec.Replicas, "必须至少为 1"))
 	}
-	if err := validateOptionalPort("spec.servicePort", spec.ServicePort); err != nil {
-		return err
-	}
+	allErrs = append(allErrs, validateOptionalPort(specPath.Child("servicePort"), spec.ServicePort)...)
 
 	switch spec.StrategyOrDefault() {
 	case modelcutoverv1alpha1.UpdateStrategySurge, modelcutoverv1alpha1.UpdateStrategyScaleInFirst:
 	default:
-		return fmt.Errorf("spec.updateStrategy=%q 只能是 %s 或 %s",
+		allErrs = append(allErrs, field.NotSupported(
+			specPath.Child("updateStrategy"),
 			spec.UpdateStrategy,
-			modelcutoverv1alpha1.UpdateStrategySurge,
-			modelcutoverv1alpha1.UpdateStrategyScaleInFirst)
+			[]string{
+				string(modelcutoverv1alpha1.UpdateStrategySurge),
+				string(modelcutoverv1alpha1.UpdateStrategyScaleInFirst),
+			},
+		))
 	}
 
-	if err := validateRuntime(spec); err != nil {
-		return err
+	allErrs = append(allErrs, validateRuntime(specPath.Child("runtime"), spec)...)
+	allErrs = append(allErrs, validateGPU(specPath.Child("gpu"), spec)...)
+	allErrs = append(allErrs, validateTimeBudget(specPath.Child("timeBudget"), spec)...)
+	allErrs = append(allErrs, validateTemplate(specPath.Child("template"), spec)...)
+
+	if len(allErrs) == 0 {
+		return nil
 	}
-	if err := validateGPU(spec); err != nil {
-		return err
-	}
-	if err := validateTimeBudget(spec); err != nil {
-		return err
-	}
-	return validateTemplate(spec)
+	return apierrors.NewInvalid(
+		modelcutoverv1alpha1.GroupVersion.WithKind("ModelCutover").GroupKind(),
+		cr.Name,
+		allErrs,
+	)
 }
 
 // validateRuntime 校验协议层配置。
-func validateRuntime(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
+func validateRuntime(path *field.Path, spec *modelcutoverv1alpha1.ModelCutoverSpec) field.ErrorList {
+	var allErrs field.ErrorList
+
 	protocolName := spec.Runtime.ProtocolOrDefault()
 	if protocolName != modelcutoverv1alpha1.ProtocolOpenAI {
-		return fmt.Errorf("spec.runtime.protocol=%q 本期只支持 %q", protocolName, modelcutoverv1alpha1.ProtocolOpenAI)
+		allErrs = append(allErrs, field.NotSupported(
+			path.Child("protocol"), protocolName, []string{modelcutoverv1alpha1.ProtocolOpenAI},
+		))
 	}
 
 	inferencePath := spec.Runtime.PathOrDefault()
 	if inferencePath != modelcutoverv1alpha1.InferencePathChatCompletions &&
 		inferencePath != modelcutoverv1alpha1.InferencePathCompletions {
-		return fmt.Errorf("spec.runtime.path=%q 只允许 %s 或 %s", inferencePath,
-			modelcutoverv1alpha1.InferencePathChatCompletions,
-			modelcutoverv1alpha1.InferencePathCompletions)
+		allErrs = append(allErrs, field.NotSupported(
+			path.Child("path"),
+			inferencePath,
+			[]string{
+				modelcutoverv1alpha1.InferencePathChatCompletions,
+				modelcutoverv1alpha1.InferencePathCompletions,
+			},
+		))
 	}
 
-	return validateOptionalPort("spec.runtime.port", spec.Runtime.Port)
+	return append(allErrs, validateOptionalPort(path.Child("port"), spec.Runtime.Port)...)
 }
 
 // validateOptionalPort 校验可选端口字段：0 表示未显式指定（走默认值），非零必须在 1-65535 之间。
-func validateOptionalPort(fieldName string, port int32) error {
+func validateOptionalPort(path *field.Path, port int32) field.ErrorList {
 	if port != 0 && (port < 1 || port > 65535) {
-		return fmt.Errorf("%s=%d 不在 1-65535 之间", fieldName, port)
+		return field.ErrorList{field.Invalid(path, port, "不在 1-65535 之间")}
 	}
 	return nil
 }
 
 // validateGPU 校验 GPU 模式与共享风险许可。
-func validateGPU(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
+func validateGPU(path *field.Path, spec *modelcutoverv1alpha1.ModelCutoverSpec) field.ErrorList {
+	var allErrs field.ErrorList
 	mode := spec.GPU.ModeOrDefault()
 	switch mode {
 	case modelcutoverv1alpha1.GPUModeExclusive, modelcutoverv1alpha1.GPUModeMIG, modelcutoverv1alpha1.GPUModeShared:
 	default:
-		return fmt.Errorf("spec.gpu.mode=%q 只能是 Exclusive、MIG 或 Shared", spec.GPU.Mode)
+		allErrs = append(allErrs, field.NotSupported(
+			path.Child("mode"),
+			spec.GPU.Mode,
+			[]string{
+				string(modelcutoverv1alpha1.GPUModeExclusive),
+				string(modelcutoverv1alpha1.GPUModeMIG),
+				string(modelcutoverv1alpha1.GPUModeShared),
+			},
+		))
 	}
 
 	// 普通 time-slicing 没有显存隔离，必须显式接受风险后才能使用。
 	if mode == modelcutoverv1alpha1.GPUModeShared && !spec.GPU.AllowSharedRisk {
-		return fmt.Errorf("spec.gpu.mode=Shared 需要同时设置 gpu.allowSharedRisk=true：" +
-			"共享模式的显存、算力与故障隔离都不保证，Surge 也不保证候选启动不影响旧版")
+		allErrs = append(allErrs, field.Invalid(
+			path.Child("allowSharedRisk"),
+			spec.GPU.AllowSharedRisk,
+			"gpu.mode=Shared 需要同时设置 gpu.allowSharedRisk=true："+
+				"共享模式的显存、算力与故障隔离都不保证，Surge 也不保证候选启动不影响旧版",
+		))
 	}
-	return nil
+	return allErrs
 }
 
-// validateTimeBudget 校验时间预算：0 表示未显式指定（走默认值），显式填写不能为负。
-func validateTimeBudget(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
+// validateTimeBudget 校验时间预算：三项主预算 0 表示未指定（走默认值），显式填写不能为负。
+func validateTimeBudget(path *field.Path, spec *modelcutoverv1alpha1.ModelCutoverSpec) field.ErrorList {
+	var allErrs field.ErrorList
 	budget := spec.TimeBudget
-	if budget.RolloutSeconds < 0 || budget.RecoverySeconds < 0 || budget.CleanupSeconds < 0 {
-		return fmt.Errorf("spec.timeBudget 的三项预算都不能为负")
+	if budget.RolloutSeconds < 0 {
+		allErrs = append(allErrs, field.Invalid(path.Child("rolloutSeconds"), budget.RolloutSeconds, "不能为负"))
 	}
-	if budget.PropagationSeconds < 0 {
-		return fmt.Errorf("spec.timeBudget.propagationSeconds 不能为负")
+	if budget.RecoverySeconds < 0 {
+		allErrs = append(allErrs, field.Invalid(path.Child("recoverySeconds"), budget.RecoverySeconds, "不能为负"))
 	}
-	return nil
+	if budget.CleanupSeconds < 0 {
+		allErrs = append(allErrs, field.Invalid(path.Child("cleanupSeconds"), budget.CleanupSeconds, "不能为负"))
+	}
+	if budget.PropagationSeconds != nil && *budget.PropagationSeconds < 0 {
+		allErrs = append(allErrs, field.Invalid(path.Child("propagationSeconds"), *budget.PropagationSeconds, "不能为负"))
+	}
+	return allErrs
 }
 
 // validateTemplate 校验模板与稳定入口、原生探针的契约。
-func validateTemplate(spec *modelcutoverv1alpha1.ModelCutoverSpec) error {
+func validateTemplate(path *field.Path, spec *modelcutoverv1alpha1.ModelCutoverSpec) field.ErrorList {
 	template, err := spec.PodTemplate()
 	if err != nil {
-		return fmt.Errorf("spec.template 不是合法的 PodTemplateSpec: %w", err)
+		return field.ErrorList{field.Invalid(path, "<raw>", fmt.Sprintf("不是合法的 PodTemplateSpec: %v", err))}
 	}
 	if template == nil {
-		return fmt.Errorf("spec.template 必填")
+		return field.ErrorList{field.Required(path, "Pod 模板必填")}
 	}
 
+	var allErrs field.ErrorList
+	podSpecPath := path.Child("spec")
 	if template.Spec.RestartPolicy != "" && template.Spec.RestartPolicy != corev1.RestartPolicyAlways {
-		return fmt.Errorf("spec.template.spec.restartPolicy 只能是 Always，当前是 %q",
-			template.Spec.RestartPolicy)
+		allErrs = append(allErrs, field.NotSupported(
+			podSpecPath.Child("restartPolicy"),
+			template.Spec.RestartPolicy,
+			[]string{string(corev1.RestartPolicyAlways)},
+		))
 	}
 	if template.Spec.NodeName != "" {
-		return fmt.Errorf("spec.template.spec.nodeName 不能指定：放置由调度器与外部后端决定")
+		allErrs = append(allErrs, field.Forbidden(
+			podSpecPath.Child("nodeName"),
+			"不能指定：放置由调度器与外部后端决定",
+		))
 	}
 
 	if err := modelcutoverv1alpha1.ValidateServingContract(template, spec.Runtime); err != nil {
-		return fmt.Errorf("spec.template: %w", err)
+		allErrs = append(allErrs, field.Invalid(path, "", err.Error()))
+		return allErrs
 	}
 
 	servingPort, _ := modelcutoverv1alpha1.ServingPort(template)
 	servingContainer := servingContainerOf(template, servingPort)
 	if servingContainer == nil {
-		return fmt.Errorf("spec.template 里找不到声明了 %q 端口的容器", modelcutoverv1alpha1.ServingPortName)
+		allErrs = append(allErrs, field.Required(
+			podSpecPath.Child("containers"),
+			fmt.Sprintf("找不到声明了 %q 端口的容器", modelcutoverv1alpha1.ServingPortName),
+		))
+		return allErrs
 	}
 	// 原生探针是切流后替换实例唯一的接流依据。
 	if servingContainer.StartupProbe == nil {
-		return fmt.Errorf("容器 %q 缺少 startupProbe：模型加载可能很慢，需要它保护启动阶段",
-			servingContainer.Name)
+		allErrs = append(allErrs, field.Required(
+			podSpecPath.Child("containers"),
+			fmt.Sprintf("容器 %q 缺少 startupProbe：模型加载可能很慢，需要它保护启动阶段", servingContainer.Name),
+		))
 	}
 	if servingContainer.ReadinessProbe == nil {
-		return fmt.Errorf("容器 %q 缺少 readinessProbe：切流后的替换实例只能凭原生就绪接流",
-			servingContainer.Name)
+		allErrs = append(allErrs, field.Required(
+			podSpecPath.Child("containers"),
+			fmt.Sprintf("容器 %q 缺少 readinessProbe：切流后的替换实例只能凭原生就绪接流", servingContainer.Name),
+		))
 	}
-	return nil
+	return allErrs
 }
 
 // servingContainerOf 返回声明了服务端口的容器。

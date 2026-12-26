@@ -197,3 +197,54 @@ func TestObserveSkipsAcceptanceInSteadyState(t *testing.T) {
 		t.Fatalf("稳态无操作时不应发起验收请求，实际调用 %d 次", len(verifier.targets))
 	}
 }
+
+// TestObservePruneIsolatesMultipleCRs 验证共享 Observer 清理一个 CR 的缓存时不会误删其他 CR 的验收证据。
+func TestObservePruneIsolatesMultipleCRs(t *testing.T) {
+	crA := testCR()
+	crA.Name = "model-a"
+	crA.UID = types.UID("uid-cr-a")
+	templateA, idA, err := identity.EffectiveTemplate(&crA.Spec)
+	if err != nil {
+		t.Fatalf("计算模板 A 失败: %v", err)
+	}
+	targetA, err := targetRecordOf(templateA, idA, crA)
+	if err != nil {
+		t.Fatalf("构造目标 A 失败: %v", err)
+	}
+	crA.Status.Operation = inFlightOperation(Snapshot{Now: testNow(), CR: crA, Target: targetA}, v1alpha1.UpdateStrategySurge)
+	deployA, rsA, podA := buildManagedDeploymentWithReadyPod(t, crA, targetA, "10.0.0.11")
+	deployA.UID = types.UID("uid-deploy-a")
+	rsA.UID = types.UID("uid-rs-a")
+	rsA.OwnerReferences[0].UID = deployA.UID
+	podA.UID = types.UID("uid-pod-a")
+	podA.OwnerReferences[0].UID = rsA.UID
+
+	crB := testCR()
+	crB.Name = "model-b"
+	crB.UID = types.UID("uid-cr-b")
+	crB.Spec.Revision = "sha256:8888888888888888888888888888888888888888888888888888888888888888"
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(newTestScheme()).
+		WithObjects(crA, deployA, rsA, podA, crB).
+		Build()
+
+	fakeClock := clock.NewFake(testNow())
+	verifier := &recordingVerifier{verdict: accept.Verdict{Accepted: true, Model: "demo-model"}}
+	workloadManager := &workload.Manager{Client: fakeClient, Reader: fakeClient}
+	trafficManager := &traffic.Manager{Client: fakeClient, Clock: fakeClock}
+	observer := NewObserver(fakeClient, workloadManager, trafficManager, verifier, fakeClock)
+
+	if _, err := observer.Observe(context.Background(), crA); err != nil {
+		t.Fatalf("首次 Observe A 失败: %v", err)
+	}
+	if _, err := observer.Observe(context.Background(), crB); err != nil {
+		t.Fatalf("Observe B 失败: %v", err)
+	}
+	if _, err := observer.Observe(context.Background(), crA); err != nil {
+		t.Fatalf("二次 Observe A 失败: %v", err)
+	}
+	if len(verifier.targets) != 1 {
+		t.Fatalf("CR B 的 prune 不应清空 CR A 的验收缓存，期望只验收 1 次，实际 %d 次", len(verifier.targets))
+	}
+}

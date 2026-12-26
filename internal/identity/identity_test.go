@@ -226,6 +226,19 @@ func TestTemplateHashIgnoresNilAndEmpty(t *testing.T) {
 	if first != second {
 		t.Fatal("nil 与空切片应得到相同的模板哈希")
 	}
+
+	// 直接校验 canonicalJSON：即便字段没有 omitempty，nil、空切片与空 map 也应归一。
+	rawNil, err := canonicalJSON(map[string]any{"name": "engine", "env": nil, "labels": map[string]any{}})
+	if err != nil {
+		t.Fatalf("canonicalJSON 失败: %v", err)
+	}
+	rawEmpty, err := canonicalJSON(map[string]any{"name": "engine", "env": []any{}})
+	if err != nil {
+		t.Fatalf("canonicalJSON 失败: %v", err)
+	}
+	if string(rawNil) != string(rawEmpty) {
+		t.Fatalf("nil 与空容器应产出一致的规范 JSON：%s != %s", rawNil, rawEmpty)
+	}
 }
 
 // TestGPUResourceName 验证从模板推断 GPU 资源名。

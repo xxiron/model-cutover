@@ -30,7 +30,6 @@ import (
 	"time"
 
 	"github.com/xxiron/model-cutover/internal/auth"
-	"github.com/xxiron/model-cutover/internal/clock"
 	"github.com/xxiron/model-cutover/internal/protocol"
 )
 
@@ -110,8 +109,6 @@ type HTTPVerifier struct {
 	Tokens auth.TokenSource
 	// NewClient 用于测试注入受控 HTTP client；nil 时按超时新建。
 	NewClient func(timeout time.Duration) *http.Client
-	// Clock 是注入的时钟，nil 时用 clock.Real{}。
-	Clock clock.Clock
 }
 
 // Verify 直连候选 Pod 发一次短输入生成请求。
@@ -138,14 +135,14 @@ func (v *HTTPVerifier) Verify(ctx context.Context, target Target, config Config)
 		return verdict
 	}
 
-	body, _, callErr := protocol.Completion(ctx, httpClient, baseURL, protocol.Request{
+	body, callErr := protocol.Completion(ctx, httpClient, baseURL, protocol.Request{
 		Path:        config.Path,
 		Model:       modelID,
 		Prompt:      acceptancePrompt,
 		MaxTokens:   MaxTokens,
 		Temperature: 0,
 		AuthToken:   token,
-	}, timeout, v.now)
+	}, timeout)
 	if callErr != nil {
 		return verdictFor(callErr, modelID)
 	}
@@ -219,14 +216,6 @@ func (v *HTTPVerifier) httpClient(timeout time.Duration) *http.Client {
 		return v.NewClient(timeout)
 	}
 	return protocol.NewClient(timeout, Concurrency)
-}
-
-// now 返回注入的时钟。
-func (v *HTTPVerifier) now() time.Time {
-	if v.Clock != nil {
-		return v.Clock.Now()
-	}
-	return (clock.Real{}).Now()
 }
 
 var _ Verifier = (*HTTPVerifier)(nil)

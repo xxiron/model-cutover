@@ -202,7 +202,7 @@ func (o *Observer) Observe(ctx context.Context, cr *v1alpha1.ModelCutover) (Snap
 	}
 	snapshot.Endpoints = endpoints
 
-	o.evidence.prune(deployments)
+	o.evidence.prune(cr.UID, deployments)
 	return snapshot, nil
 }
 
@@ -344,7 +344,7 @@ func (o *Observer) acceptForRelease(
 				PodIP:     candidatePod.PodIP,
 				Port:      runtimeSpec.PortOrDefault(),
 			}, config)
-			o.evidence.put(release, candidatePod, verdict)
+			o.evidence.put(cr.UID, release, candidatePod, verdict)
 			verdicts[index] = verdict
 		}(i, pod)
 	}

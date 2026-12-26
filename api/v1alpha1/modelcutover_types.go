@@ -128,10 +128,11 @@ type TimeBudget struct {
 	CleanupSeconds int32 `json:"cleanupSeconds,omitempty"`
 
 	// PropagationSeconds 是切流后等待 kube-proxy 传播的时间。
+	// 使用指针以区分「未填写（走默认 10s）」与「显式设为 0（不等待）」。
 	// +kubebuilder:default=10
 	// +kubebuilder:validation:Minimum=0
 	// +optional
-	PropagationSeconds int32 `json:"propagationSeconds,omitempty"`
+	PropagationSeconds *int32 `json:"propagationSeconds,omitempty"`
 }
 
 // RolloutDuration 返回发布预算。
@@ -149,9 +150,15 @@ func (b TimeBudget) CleanupDuration() time.Duration {
 	return time.Duration(secondsOrDefault(b.CleanupSeconds, DefaultCleanupSeconds)) * time.Second
 }
 
-// PropagationDuration 返回传播等待时长。
+// PropagationDuration 返回传播等待时长；未指定时走默认值，显式设为 0 时不等待。
 func (b TimeBudget) PropagationDuration() time.Duration {
-	return time.Duration(secondsOrDefault(b.PropagationSeconds, DefaultPropagationSeconds)) * time.Second
+	if b.PropagationSeconds == nil {
+		return time.Duration(DefaultPropagationSeconds) * time.Second
+	}
+	if *b.PropagationSeconds <= 0 {
+		return 0
+	}
+	return time.Duration(*b.PropagationSeconds) * time.Second
 }
 
 // secondsOrDefault 把 0（含未填）折成默认值。

@@ -30,6 +30,9 @@ func TestRuntimeDefaults(t *testing.T) {
 	if got := empty.PathOrDefault(); got != InferencePathChatCompletions {
 		t.Fatalf("空路径应折叠成 %q，实际 %q", InferencePathChatCompletions, got)
 	}
+	if got := (RuntimeSpec{Path: "/v1/invalid"}).PathOrDefault(); got != "/v1/invalid" {
+		t.Fatalf("非空非法路径应原样保留供校验，实际 %q", got)
+	}
 	if got := empty.PortOrDefault(); got != DefaultRuntimePort {
 		t.Fatalf("空端口应折叠成 %d，实际 %d", DefaultRuntimePort, got)
 	}
@@ -60,12 +63,25 @@ func TestTimeBudgetDurations(t *testing.T) {
 		t.Fatal("收尾预算应为默认值")
 	}
 
-	custom := TimeBudget{RolloutSeconds: 60, RecoverySeconds: 30, CleanupSeconds: 10, PropagationSeconds: 3}
+	if empty.PropagationDuration() != time.Duration(DefaultPropagationSeconds)*time.Second {
+		t.Fatal("未指定传播等待应为默认值")
+	}
+
+	custom := TimeBudget{
+		RolloutSeconds:     60,
+		RecoverySeconds:    30,
+		CleanupSeconds:     10,
+		PropagationSeconds: new(int32(3)),
+	}
 	if custom.RolloutDuration() != time.Minute {
 		t.Fatal("发布预算应为 60 秒")
 	}
 	if custom.PropagationDuration() != 3*time.Second {
 		t.Fatal("传播等待应为 3 秒")
+	}
+	noWait := TimeBudget{PropagationSeconds: new(int32(0))}
+	if noWait.PropagationDuration() != 0 {
+		t.Fatalf("显式设为 0 时传播等待应为 0，实际 %v", noWait.PropagationDuration())
 	}
 }
 

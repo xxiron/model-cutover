@@ -186,33 +186,24 @@ func TestModelIDs(t *testing.T) {
 	}
 }
 
-// TestCompletionUsesInjectedClockForTTFT 验证首字节延迟使用注入时钟计算。
-func TestCompletionUsesInjectedClockForTTFT(t *testing.T) {
+// TestCompletionReturnsBody 验证正常响应返回可解析的响应体。
+func TestCompletionReturnsBody(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = writer.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
 	}))
 	defer server.Close()
 
-	current := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
-	now := func() time.Time {
-		current = current.Add(time.Millisecond)
-		return current
-	}
-
-	body, firstByteLatency, callErr := Completion(context.Background(), server.Client(), server.URL, Request{
+	body, callErr := Completion(context.Background(), server.Client(), server.URL, Request{
 		Path:      v1alpha1.InferencePathChatCompletions,
 		Model:     "m1",
 		Prompt:    "hi",
 		MaxTokens: 1,
-	}, 2*time.Second, now)
+	}, 2*time.Second)
 	if callErr != nil {
 		t.Fatalf("请求失败: %v", callErr)
 	}
 	if !HasToken(v1alpha1.InferencePathChatCompletions, body) {
 		t.Fatal("响应里应有 token")
-	}
-	if firstByteLatency != time.Millisecond {
-		t.Fatalf("首字节延迟 = %v，应为 1ms（时钟是注入的）", firstByteLatency)
 	}
 }
 
@@ -223,12 +214,12 @@ func TestCompletionClassifiesFailures(t *testing.T) {
 	}))
 	defer server.Close()
 
-	_, _, callErr := Completion(context.Background(), server.Client(), server.URL, Request{
+	_, callErr := Completion(context.Background(), server.Client(), server.URL, Request{
 		Path:      v1alpha1.InferencePathChatCompletions,
 		Model:     "m1",
 		Prompt:    "hi",
 		MaxTokens: 1,
-	}, 2*time.Second, nil)
+	}, 2*time.Second)
 	if callErr == nil || callErr.Kind != ErrStatus {
 		t.Fatalf("5xx 应归为 ErrStatus，实际 %+v", callErr)
 	}
@@ -238,9 +229,9 @@ func TestCompletionClassifiesFailures(t *testing.T) {
 	closedURL := closedServer.URL
 	closedServer.Close()
 
-	_, _, callErr = Completion(context.Background(), http.DefaultClient, closedURL, Request{
+	_, callErr = Completion(context.Background(), http.DefaultClient, closedURL, Request{
 		Path: v1alpha1.InferencePathChatCompletions, Model: "m1", Prompt: "hi", MaxTokens: 1,
-	}, time.Second, nil)
+	}, time.Second)
 	if callErr == nil || callErr.Kind != ErrTransport {
 		t.Fatalf("连不上应归为 ErrTransport，实际 %+v", callErr)
 	}
@@ -248,9 +239,9 @@ func TestCompletionClassifiesFailures(t *testing.T) {
 	// 已取消的父上下文：什么都不算。
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, callErr = Completion(canceledCtx, server.Client(), server.URL, Request{
+	_, callErr = Completion(canceledCtx, server.Client(), server.URL, Request{
 		Path: v1alpha1.InferencePathChatCompletions, Model: "m1", Prompt: "hi", MaxTokens: 1,
-	}, 2*time.Second, nil)
+	}, 2*time.Second)
 	if callErr == nil || callErr.Kind != ErrCanceled {
 		t.Fatalf("取消应归为 ErrCanceled，实际 %+v", callErr)
 	}
@@ -322,7 +313,7 @@ func TestAuthTokenGoesOnlyInHeader(t *testing.T) {
 		MaxTokens: 1,
 		AuthToken: token,
 	}
-	if _, _, callErr := Completion(context.Background(), server.Client(), server.URL, request, 2*time.Second, nil); callErr != nil {
+	if _, callErr := Completion(context.Background(), server.Client(), server.URL, request, 2*time.Second); callErr != nil {
 		t.Fatalf("请求失败: %v", callErr)
 	}
 
@@ -344,7 +335,7 @@ func TestAuthTokenGoesOnlyInHeader(t *testing.T) {
 
 	// 空 token 不发 Authorization 头：部分网关见到空头直接 401。
 	request.AuthToken = ""
-	if _, _, callErr := Completion(context.Background(), server.Client(), server.URL, request, 2*time.Second, nil); callErr != nil {
+	if _, callErr := Completion(context.Background(), server.Client(), server.URL, request, 2*time.Second); callErr != nil {
 		t.Fatalf("无鉴权请求失败: %v", callErr)
 	}
 	if gotAuth != "" {

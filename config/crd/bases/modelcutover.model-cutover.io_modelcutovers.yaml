@@ -152,7 +152,9 @@ spec:
                     type: integer
                   propagationSeconds:
                     default: 10
-                    description: PropagationSeconds 是切流后等待 kube-proxy 传播的时间。
+                    description: |-
+                      PropagationSeconds 是切流后等待 kube-proxy 传播的时间。
+                      使用指针以区分「未填写（走默认 10s）」与「显式设为 0（不等待）」。
                     format: int32
                     minimum: 0
                     type: integer
@@ -316,20 +318,15 @@ spec:
                             description: Runtime 是目标版本的协议配置快照。
                             properties:
                               authSecretRef:
-                                description: AuthSecretRef 是发布时使用的凭据引用。
                                 type: string
                               model:
-                                description: Model 是发布时使用的模型 id。留空表示由验收时发现。
                                 type: string
                               path:
-                                description: Path 是发布时使用的推理路径。
                                 type: string
                               port:
-                                description: Port 是发布时使用的容器内推理端口。
                                 format: int32
                                 type: integer
                               protocol:
-                                description: Protocol 是发布时使用的协议。
                                 type: string
                             type: object
                           template:
@@ -356,7 +353,6 @@ spec:
                     format: date-time
                     type: string
                   finishedAt:
-                    description: FinishedAt 是结果确定时刻。
                     format: date-time
                     type: string
                   id:
@@ -395,7 +391,6 @@ spec:
                     description: Result 非空表示结果已确定，只剩收尾。
                     type: string
                   resultReason:
-                    description: ResultReason 是结果原因。
                     type: string
                   startedAt:
                     description: StartedAt 与 Deadline 是发布起点与期限。期限包含调度、启动、验收和切流。
@@ -429,20 +424,15 @@ spec:
                         description: Runtime 是目标版本的协议配置快照。
                         properties:
                           authSecretRef:
-                            description: AuthSecretRef 是发布时使用的凭据引用。
                             type: string
                           model:
-                            description: Model 是发布时使用的模型 id。留空表示由验收时发现。
                             type: string
                           path:
-                            description: Path 是发布时使用的推理路径。
                             type: string
                           port:
-                            description: Port 是发布时使用的容器内推理端口。
                             format: int32
                             type: integer
                           protocol:
-                            description: Protocol 是发布时使用的协议。
                             type: string
                         type: object
                       template:
@@ -500,20 +490,15 @@ spec:
                         description: Runtime 是目标版本的协议配置快照。
                         properties:
                           authSecretRef:
-                            description: AuthSecretRef 是发布时使用的凭据引用。
                             type: string
                           model:
-                            description: Model 是发布时使用的模型 id。留空表示由验收时发现。
                             type: string
                           path:
-                            description: Path 是发布时使用的推理路径。
                             type: string
                           port:
-                            description: Port 是发布时使用的容器内推理端口。
                             format: int32
                             type: integer
                           protocol:
-                            description: Protocol 是发布时使用的协议。
                             type: string
                         type: object
                       template:

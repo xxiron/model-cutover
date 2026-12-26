@@ -34,3 +34,11 @@ type Real struct{}
 
 // Now 实现 Clock。
 func (Real) Now() time.Time { return time.Now() }
+
+// Now 返回注入时钟的当前时刻；c 为 nil 时退回系统时钟。
+func Now(c Clock) time.Time {
+	if c != nil {
+		return c.Now()
+	}
+	return (Real{}).Now()
+}

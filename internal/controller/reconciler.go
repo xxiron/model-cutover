@@ -72,7 +72,6 @@ func NewReconciler(mgr ctrl.Manager) *Reconciler {
 
 	verifier := &accept.HTTPVerifier{
 		Tokens: tokenSource,
-		Clock:  realClock,
 	}
 
 	statusStore := &StatusStore{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}

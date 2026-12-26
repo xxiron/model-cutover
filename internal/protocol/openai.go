@@ -25,7 +25,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,7 +34,7 @@ import (
 	"github.com/xxiron/model-cutover/api/v1alpha1"
 )
 
-// maxResponseBytes 是响应体的读取上限。验收只关心有没有生成内容和首字节时刻，
+// maxResponseBytes 是响应体的读取上限。验收只关心有没有生成内容，
 // 不需要把整段生成结果攒下来；加上限是为了别被异常大的响应拖住。
 const maxResponseBytes = 1 << 20
 
@@ -165,29 +164,9 @@ func ModelIDs(
 	timeout time.Duration,
 	token string,
 ) ([]string, *Error) {
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, baseURL+modelsPath, nil)
-	if err != nil {
-		return nil, &Error{Kind: ErrResponse, Msg: "构造 /v1/models 请求失败", Err: err}
-	}
-	SetAuth(httpReq, token)
-
-	resp, err := httpClient.Do(httpReq)
-	if err != nil {
-		return nil, Classify(ctx, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, &Error{Kind: ErrStatus, StatusCode: resp.StatusCode, Msg: fmt.Sprintf("/v1/models 返回 HTTP %d", resp.StatusCode)}
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
-	if err != nil {
-		return nil, Classify(ctx, err)
+	body, callErr := doRequest(ctx, httpClient, http.MethodGet, baseURL+modelsPath, nil, timeout, token, "/v1/models ")
+	if callErr != nil {
+		return nil, callErr
 	}
 
 	var listResponse modelsResponse
@@ -207,54 +186,19 @@ func ModelIDs(
 	return ids, nil
 }
 
-// Completion 发一次推理请求，返回响应体与首字节延迟。
-//
-// now 是注入的时钟：测试里用假时钟时，首字节延迟必须落在同一条时间轴上，
-// 直接用 time.Now 会让用例和生产的计时口径分家。
+// Completion 发一次推理请求，返回响应体。
 func Completion(
 	ctx context.Context,
 	httpClient *http.Client,
 	baseURL string,
 	request Request,
 	timeout time.Duration,
-	now func() time.Time,
-) ([]byte, time.Duration, *Error) {
+) ([]byte, *Error) {
 	payload, err := BuildBody(request)
 	if err != nil {
-		return nil, 0, &Error{Kind: ErrResponse, Msg: "构造请求体失败", Err: err}
+		return nil, &Error{Kind: ErrResponse, Msg: "构造请求体失败", Err: err}
 	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, baseURL+request.Path, bytes.NewReader(payload))
-	if err != nil {
-		return nil, 0, &Error{Kind: ErrResponse, Msg: "构造请求失败", Err: err}
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	SetAuth(httpReq, request.AuthToken)
-
-	if now == nil {
-		now = time.Now
-	}
-	start := now()
-
-	resp, err := httpClient.Do(httpReq)
-	if err != nil {
-		return nil, 0, Classify(ctx, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, 0, &Error{Kind: ErrStatus, StatusCode: resp.StatusCode, Msg: fmt.Sprintf("返回 HTTP %d", resp.StatusCode)}
-	}
-
-	body, firstByteLatency, readErr := readBody(ctx, resp.Body, start, now)
-	if readErr != nil {
-		return nil, 0, readErr
-	}
-	return body, firstByteLatency, nil
+	return doRequest(ctx, httpClient, http.MethodPost, baseURL+request.Path, payload, timeout, request.AuthToken, "")
 }
 
 // SetAuth 按 OpenAI 兼容服务的惯例挂 Bearer token。
@@ -268,28 +212,50 @@ func SetAuth(request *http.Request, token string) {
 	request.Header.Set("Authorization", "Bearer "+token)
 }
 
-// readBody 读响应体，并在读到第一个字节时记下首字节延迟。
-func readBody(ctx context.Context, body io.Reader, start time.Time, now func() time.Time) ([]byte, time.Duration, *Error) {
-	limited := io.LimitReader(body, maxResponseBytes)
-	buf := make([]byte, 0, 4096)
-	chunk := make([]byte, 4096)
-	first := true
-	var firstByteLatency time.Duration
-	for {
-		n, err := limited.Read(chunk)
-		if n > 0 {
-			if first {
-				firstByteLatency = now().Sub(start)
-				first = false
-			}
-			buf = append(buf, chunk[:n]...)
-		}
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, 0, Classify(ctx, err)
+func doRequest(
+	ctx context.Context,
+	httpClient *http.Client,
+	method string,
+	url string,
+	payload []byte,
+	timeout time.Duration,
+	token string,
+	msgPrefix string,
+) ([]byte, *Error) {
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var bodyReader io.Reader
+	if payload != nil {
+		bodyReader = bytes.NewReader(payload)
+	}
+	httpReq, err := http.NewRequestWithContext(reqCtx, method, url, bodyReader)
+	if err != nil {
+		return nil, &Error{Kind: ErrResponse, Msg: "构造" + msgPrefix + "请求失败", Err: err}
+	}
+	if payload != nil {
+		httpReq.Header.Set("Content-Type", "application/json")
+	}
+	SetAuth(httpReq, token)
+
+	resp, err := httpClient.Do(httpReq)
+	if err != nil {
+		return nil, Classify(ctx, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, &Error{
+			Kind:       ErrStatus,
+			StatusCode: resp.StatusCode,
+			Msg:        fmt.Sprintf("%s返回 HTTP %d", msgPrefix, resp.StatusCode),
 		}
 	}
-	return buf, firstByteLatency, nil
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return nil, Classify(ctx, err)
+	}
+	return body, nil
 }

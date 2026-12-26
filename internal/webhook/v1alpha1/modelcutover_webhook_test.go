@@ -162,6 +162,20 @@ func TestValidatorRejectsInvalidSpec(t *testing.T) {
 			},
 			wantWords: "nodeName",
 		},
+		{
+			name: "非法推理路径",
+			mutate: func(spec *modelcutoverv1alpha1.ModelCutoverSpec) {
+				spec.Runtime.Path = "/v1/invalid"
+			},
+			wantWords: "spec.runtime.path",
+		},
+		{
+			name: "负数传播等待",
+			mutate: func(spec *modelcutoverv1alpha1.ModelCutoverSpec) {
+				spec.TimeBudget.PropagationSeconds = new(int32(-1))
+			},
+			wantWords: "propagationSeconds",
+		},
 	}
 
 	for _, testCase := range testCases {
